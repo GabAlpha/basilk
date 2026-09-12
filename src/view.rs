@@ -488,7 +488,8 @@ impl View {
             lines.push(Line::raw(""));
         }
 
-        // Add time consumed if both timestamps are available
+        // Show the consumed time whenever a creation timestamp exists;
+        // format_duration prints "Task not completed" without an end
         if task.created_at.is_some() {
             lines.push(Line::from(vec![
                 Span::styled("Time Consumed: ", Style::default().fg(Color::Cyan)),

@@ -7,7 +7,9 @@ use ratatui::{
 /// Render Markdown source into a ratatui `Text` with terminal styles.
 /// Supported: headings, bold/italic/strikethrough, inline code, code
 /// blocks, lists (bullets and numbers, nested), blockquotes, links and
-/// horizontal rules. Tables and raw HTML fall back to plain text.
+/// horizontal rules. Tables are not parsed (the pulldown-cmark tables
+/// extension is off), so their source renders as plain text; raw HTML
+/// is dropped entirely.
 pub fn render_markdown(md: &str) -> Text<'static> {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_STRIKETHROUGH);

@@ -1,6 +1,6 @@
 //! End-to-end checks that spawn the real binary. These verify the parts of
-//! the program that cannot run inside a unit test (process exit on
-//! `--version` / `--help`, terminal setup on startup).
+//! the program that cannot run inside a unit test: `--version` and
+//! `--help` print and exit successfully without starting the TUI.
 
 use std::process::Command;
 
