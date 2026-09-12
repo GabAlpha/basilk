@@ -208,7 +208,7 @@ impl Task {
             .collect()
     }
 
-    pub fn get_current(app: &mut App) -> &Task {
+    pub fn get_current(app: &App) -> &Task {
         &app.projects[app.selected_project_index.selected().unwrap()].tasks
             [app.selected_task_index.selected().unwrap()]
     }
@@ -707,7 +707,7 @@ mod tests {
 
         Task::load_items(&mut app, &mut items);
 
-        let selected = Task::get_current(&mut app);
+        let selected = Task::get_current(&app);
         assert_eq!(selected.title, "a");
     }
 

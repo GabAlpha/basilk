@@ -61,7 +61,7 @@ impl Note {
         app.selected_note_index.select(Some(selected));
     }
 
-    pub fn get_current(app: &mut App) -> &Note {
+    pub fn get_current(app: &App) -> &Note {
         &app.notes[app.selected_note_index.selected().unwrap()]
     }
 

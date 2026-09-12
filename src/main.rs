@@ -1822,7 +1822,7 @@ mod tests {
 
             // The selection follows the task into the Done lane instead of
             // jumping to the first still-visible list item
-            assert_eq!(Task::get_current(&mut app).title, "ongoing");
+            assert_eq!(Task::get_current(&app).title, "ongoing");
             assert_eq!(app.board_lane, 2);
             assert_eq!(app.selected_task_index.selected(), Some(1));
             assert_eq!(app.board_lane_states[2].selected(), Some(0));
@@ -1918,12 +1918,12 @@ mod tests {
             Task::load_items(&mut app, &mut items); // sorted: [c, a, b]
             app.selected_task_index.select(Some(1)); // "a"
             app.board_sync();
-            assert_eq!(Task::get_current(&mut app).title, "a");
+            assert_eq!(Task::get_current(&app).title, "a");
 
             // Exercise the same code path as the DeleteTask handler
             app.delete_current_task(&mut items);
 
-            assert_eq!(Task::get_current(&mut app).title, "c");
+            assert_eq!(Task::get_current(&app).title, "c");
             let lane = app.board_lane;
             let row = app.board_lane_states[lane].selected().unwrap();
             let lane_indices = Task::lane_indices(&app, TASK_STATUSES[lane]);
@@ -2466,7 +2466,7 @@ mod tests {
             let mut input = Input::default();
             let mut items = vec![];
             Task::load_items(&mut app, &mut items);
-            assert_eq!(Task::get_current(&mut app).status, TASK_STATUS_UP_NEXT);
+            assert_eq!(Task::get_current(&app).status, TASK_STATUS_UP_NEXT);
 
             app.handle_view_tasks(key(KeyCode::Enter), &mut input, &mut items);
 
@@ -2528,7 +2528,7 @@ mod tests {
             app.handle_view_tasks(key(KeyCode::Char('p')), &mut input, &mut items);
 
             assert_eq!(app.view_mode, ViewMode::ChangePriorityTask);
-            let task = Task::get_current(&mut app);
+            let task = Task::get_current(&app);
             let index = TASK_PRIORITIES
                 .into_iter()
                 .position(|p| p == task.priority)
@@ -2542,7 +2542,7 @@ mod tests {
             let mut input = Input::default();
             let mut items = vec![];
             Task::load_items(&mut app, &mut items);
-            let title = Task::get_current(&mut app).title.clone();
+            let title = Task::get_current(&app).title.clone();
 
             app.handle_view_tasks(key(KeyCode::Char('r')), &mut input, &mut items);
 
@@ -2679,7 +2679,7 @@ mod tests {
             let mut input = Input::default();
             let mut items = vec![];
             Task::load_items(&mut app, &mut items);
-            let title = Task::get_current(&mut app).title.clone();
+            let title = Task::get_current(&app).title.clone();
 
             app.handle_view_tasks(key(KeyCode::Char('s')), &mut input, &mut items);
 
@@ -2756,14 +2756,14 @@ mod tests {
             let mut app = tasks_app();
             let mut items = vec![];
             Task::load_items(&mut app, &mut items);
-            let old_title = Task::get_current(&mut app).title.clone();
+            let old_title = Task::get_current(&app).title.clone();
             app.timer = Some(paused_stopwatch(10, 0, &old_title));
             let mut input = input_with("renamed");
 
             app.handle_rename_task(key(KeyCode::Enter), &mut input, &mut items);
 
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
-            assert_eq!(Task::get_current(&mut app).title, "renamed");
+            assert_eq!(Task::get_current(&app).title, "renamed");
             assert_eq!(
                 app.timer
                     .as_ref()
@@ -2814,7 +2814,7 @@ mod tests {
             app.handle_change_status_task(key(KeyCode::Enter), &mut items, &[]);
 
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
-            assert_eq!(Task::get_current(&mut app).status, TASK_STATUS_ON_GOING);
+            assert_eq!(Task::get_current(&app).status, TASK_STATUS_ON_GOING);
             assert_eq!(app.selected_status_task_index.selected(), Some(0));
         }
 
@@ -2845,7 +2845,7 @@ mod tests {
             app.handle_change_priority_task(key(KeyCode::Enter), &mut items, &[]);
 
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
-            assert_eq!(Task::get_current(&mut app).priority, 3);
+            assert_eq!(Task::get_current(&app).priority, 3);
             assert_eq!(app.selected_priority_task_index.selected(), Some(0));
         }
 
@@ -2931,7 +2931,7 @@ mod tests {
             app.handle_rename_task(key(KeyCode::Enter), &mut input, &mut items);
 
             assert_eq!(app.view_mode, ViewMode::RenameTask);
-            assert_eq!(Task::get_current(&mut app).title, "a");
+            assert_eq!(Task::get_current(&app).title, "a");
             assert_eq!(input.value(), "b"); // input kept for another try
         }
 
@@ -2998,7 +2998,7 @@ mod tests {
             let mut app = tasks_app();
             let mut items = vec![];
             Task::load_items(&mut app, &mut items);
-            let title = Task::get_current(&mut app).title.clone();
+            let title = Task::get_current(&app).title.clone();
             app.timer = Some(paused_stopwatch(10, 0, &title));
 
             app.handle_delete_task(key(KeyCode::Enter), &mut items);
@@ -3076,7 +3076,7 @@ mod tests {
             app.handle_edit_task_note(key(KeyCode::Enter), &mut input, &mut items);
 
             assert_eq!(app.view_mode, ViewMode::ViewTaskDetails);
-            assert_eq!(Task::get_current(&mut app).note, "the note");
+            assert_eq!(Task::get_current(&app).note, "the note");
             assert_eq!(input.value(), "");
         }
 
@@ -3091,7 +3091,7 @@ mod tests {
 
             assert_eq!(app.view_mode, ViewMode::ViewTaskDetails);
             assert_eq!(input.value(), "");
-            assert_eq!(Task::get_current(&mut app).note, "");
+            assert_eq!(Task::get_current(&app).note, "");
         }
 
         #[test]
@@ -3117,7 +3117,7 @@ mod tests {
             app.handle_set_task_estimate(key(KeyCode::Enter), &mut input, &mut items);
 
             assert_eq!(app.view_mode, ViewMode::ViewTaskDetails);
-            assert_eq!(Task::get_current(&mut app).estimated_hours, 5);
+            assert_eq!(Task::get_current(&app).estimated_hours, 5);
         }
 
         #[test]
@@ -3130,7 +3130,7 @@ mod tests {
             app.handle_set_task_estimate(key(KeyCode::Enter), &mut input, &mut items);
 
             assert_eq!(app.view_mode, ViewMode::ViewTaskDetails);
-            assert_eq!(Task::get_current(&mut app).estimated_hours, 0);
+            assert_eq!(Task::get_current(&app).estimated_hours, 0);
         }
 
         #[test]
@@ -3144,7 +3144,7 @@ mod tests {
             app.handle_set_task_estimate(key(KeyCode::Enter), &mut input, &mut items);
 
             assert_eq!(app.view_mode, ViewMode::SetTaskEstimate);
-            assert_eq!(Task::get_current(&mut app).estimated_hours, 0);
+            assert_eq!(Task::get_current(&app).estimated_hours, 0);
         }
 
         #[test]
@@ -3197,7 +3197,7 @@ mod tests {
             let mut app = tasks_app();
             let mut items = vec![];
             Task::load_items(&mut app, &mut items);
-            let title = Task::get_current(&mut app).title.clone();
+            let title = Task::get_current(&app).title.clone();
             app.timer = Some(paused_stopwatch(90, 0, &title));
             app.previous_view_mode = ViewMode::ViewTasks;
 
@@ -3205,7 +3205,7 @@ mod tests {
 
             assert!(app.timer.is_none());
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
-            assert_eq!(Task::get_current(&mut app).time_spent_secs, 90);
+            assert_eq!(Task::get_current(&app).time_spent_secs, 90);
         }
 
         #[test]
@@ -3796,7 +3796,7 @@ mod tests {
             app.handle_rename_task(key(KeyCode::Enter), &mut input, &mut items);
 
             assert!(app.timer.is_none());
-            assert_eq!(Task::get_current(&mut app).title, "renamed");
+            assert_eq!(Task::get_current(&app).title, "renamed");
         }
 
         #[test]
