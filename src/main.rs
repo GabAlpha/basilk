@@ -1584,11 +1584,11 @@ impl App {
                 App::change_view(self, return_mode);
                 true
             }
-            KeyCode::Down | KeyCode::BackTab | KeyCode::Char('j') => {
+            KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
                 self.next(items);
                 true
             }
-            KeyCode::Up | KeyCode::Tab | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => {
                 self.previous(items);
                 true
             }
@@ -3907,11 +3907,13 @@ mod tests {
             assert!(app.handle_modal_nav(KeyCode::Down, &items, ViewMode::ViewProjects));
             assert_eq!(app.delete_confirm_index.selected(), Some(1));
             assert!(app.handle_modal_nav(KeyCode::Tab, &items, ViewMode::ViewProjects));
-            assert_eq!(app.delete_confirm_index.selected(), Some(0));
+            assert_eq!(app.delete_confirm_index.selected(), Some(0)); // next wraps
+            assert!(app.handle_modal_nav(KeyCode::BackTab, &items, ViewMode::ViewProjects));
+            assert_eq!(app.delete_confirm_index.selected(), Some(1)); // previous wraps
             assert!(app.handle_modal_nav(KeyCode::Char('j'), &items, ViewMode::ViewProjects));
-            assert_eq!(app.delete_confirm_index.selected(), Some(1));
-            assert!(app.handle_modal_nav(KeyCode::Char('k'), &items, ViewMode::ViewProjects));
             assert_eq!(app.delete_confirm_index.selected(), Some(0));
+            assert!(app.handle_modal_nav(KeyCode::Char('k'), &items, ViewMode::ViewProjects));
+            assert_eq!(app.delete_confirm_index.selected(), Some(1));
         }
 
         #[test]
