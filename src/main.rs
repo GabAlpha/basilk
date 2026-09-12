@@ -37,7 +37,6 @@ use project::Project;
 use task::{Task, TASK_PRIORITIES, TASK_STATUSES};
 use timer::{TimerKind, TimerState};
 use tui_textarea::TextArea;
-use ui::Ui;
 use util::Util;
 use view::View;
 
@@ -242,24 +241,13 @@ impl App {
         let mut priority_items: Vec<ListItem> = vec![];
         Task::load_priority_items(&mut priority_items);
 
-        let mut delete_confirm_items: Vec<ListItem> = vec![];
-        Ui::load_delete_confirm_items(&mut delete_confirm_items);
-
         if were_applied_migrations {
             self.view_mode = ViewMode::InfoMigration
         }
 
         loop {
             terminal.draw(|f| {
-                self.render(
-                    f,
-                    f.size(),
-                    &input,
-                    &items,
-                    &status_items,
-                    &priority_items,
-                    &delete_confirm_items,
-                )
+                self.render(f, f.size(), &input, &items, &status_items, &priority_items)
             })?;
 
             if let Some(key) = source.next_key()? {
@@ -271,7 +259,6 @@ impl App {
                         &mut items,
                         &status_items,
                         &priority_items,
-                        &delete_confirm_items,
                     ) {
                         KeyAction::Quit => {
                             self.settle_timer();
@@ -298,13 +285,12 @@ impl App {
         items: &mut Vec<ListItem>,
         status_items: &Vec<ListItem>,
         priority_items: &Vec<ListItem>,
-        delete_confirm_items: &Vec<ListItem>,
     ) -> KeyAction {
         match self.view_mode {
             ViewMode::ViewProjects => self.handle_view_projects(key, input, items),
             ViewMode::RenameProject => self.handle_rename_project(key, input, items),
             ViewMode::AddProject => self.handle_add_project(key, input, items),
-            ViewMode::DeleteProject => self.handle_delete_project(key, items, delete_confirm_items),
+            ViewMode::DeleteProject => self.handle_delete_project(key, items),
             ViewMode::ViewTasks => self.handle_view_tasks(key, input, items),
             ViewMode::RenameTask => self.handle_rename_task(key, input, items),
             ViewMode::ChangeStatusTask => self.handle_change_status_task(key, items, status_items),
@@ -312,7 +298,7 @@ impl App {
                 self.handle_change_priority_task(key, items, priority_items)
             }
             ViewMode::AddTask => self.handle_add_task(key, input, items),
-            ViewMode::DeleteTask => self.handle_delete_task(key, items, delete_confirm_items),
+            ViewMode::DeleteTask => self.handle_delete_task(key, items),
             ViewMode::ViewTaskDetails => self.handle_view_task_details(key, input),
             ViewMode::EditTaskNote => self.handle_edit_task_note(key, input, items),
             ViewMode::SetTaskEstimate => self.handle_set_task_estimate(key, input, items),
@@ -325,7 +311,7 @@ impl App {
             ViewMode::ViewNotes => self.handle_view_notes(key, input, items),
             ViewMode::AddNote => self.handle_add_note(key, input, items),
             ViewMode::RenameNote => self.handle_rename_note(key, input, items),
-            ViewMode::DeleteNote => self.handle_delete_note(key, items, delete_confirm_items),
+            ViewMode::DeleteNote => self.handle_delete_note(key, items),
             ViewMode::ViewNote => self.handle_view_note(key, items),
             ViewMode::EditNote => self.handle_edit_note(key),
             ViewMode::InfoMigration => {
@@ -469,13 +455,12 @@ impl App {
         KeyAction::None
     }
 
-    fn handle_delete_project(
-        &mut self,
-        key: KeyEvent,
-        items: &mut Vec<ListItem>,
-        delete_confirm_items: &Vec<ListItem>,
-    ) -> KeyAction {
-        if self.handle_modal_nav(key.code, delete_confirm_items, ViewMode::ViewProjects) {
+    fn handle_delete_project(&mut self, key: KeyEvent, items: &mut Vec<ListItem>) -> KeyAction {
+        if self.handle_modal_nav(
+            key.code,
+            &View::delete_confirm_items(),
+            ViewMode::ViewProjects,
+        ) {
             return KeyAction::Skip;
         }
         if key.code == KeyCode::Enter {
@@ -795,13 +780,8 @@ impl App {
         KeyAction::None
     }
 
-    fn handle_delete_task(
-        &mut self,
-        key: KeyEvent,
-        items: &mut Vec<ListItem>,
-        delete_confirm_items: &Vec<ListItem>,
-    ) -> KeyAction {
-        if self.handle_modal_nav(key.code, delete_confirm_items, ViewMode::ViewTasks) {
+    fn handle_delete_task(&mut self, key: KeyEvent, items: &mut Vec<ListItem>) -> KeyAction {
+        if self.handle_modal_nav(key.code, &View::delete_confirm_items(), ViewMode::ViewTasks) {
             return KeyAction::Skip;
         }
         if key.code == KeyCode::Enter {
@@ -1103,13 +1083,8 @@ impl App {
         KeyAction::None
     }
 
-    fn handle_delete_note(
-        &mut self,
-        key: KeyEvent,
-        items: &mut Vec<ListItem>,
-        delete_confirm_items: &Vec<ListItem>,
-    ) -> KeyAction {
-        if self.handle_modal_nav(key.code, delete_confirm_items, ViewMode::ViewNotes) {
+    fn handle_delete_note(&mut self, key: KeyEvent, items: &mut Vec<ListItem>) -> KeyAction {
+        if self.handle_modal_nav(key.code, &View::delete_confirm_items(), ViewMode::ViewNotes) {
             return KeyAction::Skip;
         }
         if key.code == KeyCode::Enter {
@@ -1209,7 +1184,6 @@ impl App {
         items: &[ListItem],
         status_items: &[ListItem],
         priority_items: &[ListItem],
-        delete_confirm_items: &[ListItem],
     ) {
         let layout = Layout::vertical([
             Constraint::Percentage(2),
@@ -1236,14 +1210,7 @@ impl App {
         }
 
         // Modal on top of the current view, if any
-        self.render_modal(
-            f,
-            area,
-            input,
-            status_items,
-            priority_items,
-            delete_confirm_items,
-        );
+        self.render_modal(f, area, input, status_items, priority_items);
     }
 
     /// The hint line, plus the running timer readout (right aligned).
@@ -1314,7 +1281,6 @@ impl App {
         input: &Input,
         status_items: &[ListItem],
         priority_items: &[ListItem],
-        delete_confirm_items: &[ListItem],
     ) {
         match self.view_mode {
             ViewMode::InfoMigration => View::show_migration_info_modal(f, area),
@@ -1329,7 +1295,7 @@ impl App {
             ViewMode::SetTaskEstimate => View::show_task_estimate_modal(f, area, input),
             ViewMode::TimerTask => View::show_timer_modal(self, f, area),
             ViewMode::DeleteTask | ViewMode::DeleteProject | ViewMode::DeleteNote => {
-                View::show_delete_item_modal(self, delete_confirm_items, f, area)
+                View::show_delete_item_modal(self, f, area)
             }
             ViewMode::ChangeStatusTask => {
                 View::show_select_task_status_modal(self, status_items, f, area)
@@ -1713,9 +1679,7 @@ mod tests {
     }
 
     fn confirm_items() -> Vec<ListItem<'static>> {
-        let mut items = vec![];
-        Ui::load_delete_confirm_items(&mut items);
-        items
+        View::delete_confirm_items()
     }
 
     fn note(title: &str, body: &str) -> Note {
@@ -2317,9 +2281,8 @@ mod tests {
         fn delete_project_esc_returns_and_resets_the_selection() {
             let mut app = make_app(sample_projects());
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            let action = app.handle_delete_project(key(KeyCode::Esc), &mut items, &confirm);
+            let action = app.handle_delete_project(key(KeyCode::Esc), &mut items);
 
             assert_eq!(action, KeyAction::Skip);
             assert_eq!(app.view_mode, ViewMode::ViewProjects);
@@ -2331,15 +2294,14 @@ mod tests {
             let mut app = make_app(sample_projects());
             app.view_mode = ViewMode::DeleteProject;
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            app.handle_delete_project(key(KeyCode::Down), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Down), &mut items);
             assert_eq!(app.delete_confirm_index.selected(), Some(1));
 
-            app.handle_delete_project(key(KeyCode::Char('k')), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Char('k')), &mut items);
             assert_eq!(app.delete_confirm_index.selected(), Some(0));
 
-            app.handle_delete_project(key(KeyCode::Char('j')), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Char('j')), &mut items);
             assert_eq!(app.delete_confirm_index.selected(), Some(1));
         }
 
@@ -2350,9 +2312,8 @@ mod tests {
             let mut app = make_app(sample_projects());
             let mut items = vec![];
             Project::load_items(&mut app, &mut items);
-            let confirm = confirm_items();
 
-            app.handle_delete_project(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Enter), &mut items);
 
             assert_eq!(app.view_mode, ViewMode::ViewProjects);
             assert_eq!(app.projects.len(), 1);
@@ -2367,9 +2328,8 @@ mod tests {
             let mut app = make_app(sample_projects());
             app.delete_confirm_index.select(Some(1));
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            app.handle_delete_project(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Enter), &mut items);
 
             assert_eq!(app.projects.len(), 2);
             assert_eq!(app.view_mode, ViewMode::ViewProjects);
@@ -2383,9 +2343,8 @@ mod tests {
             app.selected_project_index.select(Some(1));
             app.timer = Some(paused_stopwatch(10, 1, "t"));
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            app.handle_delete_project(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Enter), &mut items);
 
             assert!(app.timer.is_none());
         }
@@ -2411,9 +2370,8 @@ mod tests {
             app.selected_project_index.select(Some(1)); // delete "b"
             app.timer = Some(paused_stopwatch(10, 2, "t")); // bound to "c"
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            app.handle_delete_project(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Enter), &mut items);
 
             let bound = app.timer.as_ref().unwrap().bound.as_ref().unwrap();
             assert_eq!(bound.project_index, 1);
@@ -3020,9 +2978,8 @@ mod tests {
             let mut items = vec![];
             Task::load_items(&mut app, &mut items);
             let count = app.projects[0].tasks.len();
-            let confirm = confirm_items();
 
-            app.handle_delete_task(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_task(key(KeyCode::Enter), &mut items);
 
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
             assert_eq!(app.projects[0].tasks.len(), count - 1);
@@ -3037,9 +2994,8 @@ mod tests {
             Task::load_items(&mut app, &mut items);
             let count = app.projects[0].tasks.len();
             app.delete_confirm_index.select(Some(1));
-            let confirm = confirm_items();
 
-            app.handle_delete_task(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_task(key(KeyCode::Enter), &mut items);
 
             assert_eq!(app.projects[0].tasks.len(), count);
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
@@ -3054,9 +3010,8 @@ mod tests {
             Task::load_items(&mut app, &mut items);
             let title = Task::get_current(&mut app).title.clone();
             app.timer = Some(paused_stopwatch(10, 0, &title));
-            let confirm = confirm_items();
 
-            app.handle_delete_task(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_task(key(KeyCode::Enter), &mut items);
 
             assert!(app.timer.is_none());
         }
@@ -3065,9 +3020,8 @@ mod tests {
         fn delete_task_esc_returns() {
             let mut app = tasks_app();
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            let action = app.handle_delete_task(key(KeyCode::Esc), &mut items, &confirm);
+            let action = app.handle_delete_task(key(KeyCode::Esc), &mut items);
 
             assert_eq!(action, KeyAction::Skip);
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
@@ -3625,9 +3579,8 @@ mod tests {
             app.selected_note_index.select(Some(1));
             let mut items = vec![];
             Note::load_items(&mut app, &mut items);
-            let confirm = confirm_items();
 
-            app.handle_delete_note(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_note(key(KeyCode::Enter), &mut items);
 
             assert_eq!(app.view_mode, ViewMode::ViewNotes);
             assert_eq!(app.notes.len(), 1);
@@ -3643,9 +3596,8 @@ mod tests {
             app.delete_confirm_index.select(Some(1));
             let mut items = vec![];
             Note::load_items(&mut app, &mut items);
-            let confirm = confirm_items();
 
-            app.handle_delete_note(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_note(key(KeyCode::Enter), &mut items);
 
             assert_eq!(app.notes.len(), 2);
         }
@@ -3655,9 +3607,8 @@ mod tests {
             let mut app = make_app(vec![]);
             app.notes = vec![note("n1", "")];
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            let action = app.handle_delete_note(key(KeyCode::Esc), &mut items, &confirm);
+            let action = app.handle_delete_note(key(KeyCode::Esc), &mut items);
 
             assert_eq!(action, KeyAction::Skip);
             assert_eq!(app.view_mode, ViewMode::ViewNotes);
@@ -3836,9 +3787,8 @@ mod tests {
             app.selected_project_index.select(Some(1));
             app.timer = Some(paused_countdown(60, 10)); // not bound to any task
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            app.handle_delete_project(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Enter), &mut items);
 
             assert!(app.timer.is_some());
             assert_eq!(app.timer.as_ref().unwrap().kind, TimerKind::Countdown);
@@ -3885,9 +3835,8 @@ mod tests {
             app.selected_project_index.select(Some(1)); // delete "b"
             app.timer = Some(paused_stopwatch(10, 0, "t")); // bound to "a"
             let mut items = vec![];
-            let confirm = confirm_items();
 
-            app.handle_delete_project(key(KeyCode::Enter), &mut items, &confirm);
+            app.handle_delete_project(key(KeyCode::Enter), &mut items);
 
             let bound = app.timer.as_ref().unwrap().bound.as_ref().unwrap();
             assert_eq!(bound.project_index, 0); // unchanged
@@ -4048,7 +3997,6 @@ mod tests {
             Task::load_statues_items(&mut status_items);
             let mut priority_items = vec![];
             Task::load_priority_items(&mut priority_items);
-            let delete_confirm_items = confirm_items();
 
             let modes = [
                 ViewMode::ViewProjects,
@@ -4084,7 +4032,6 @@ mod tests {
                     &mut items,
                     &status_items,
                     &priority_items,
-                    &delete_confirm_items,
                 );
             }
         }
@@ -4517,21 +4464,9 @@ mod tests {
             Task::load_statues_items(&mut status_items);
             let mut priority_items = vec![];
             Task::load_priority_items(&mut priority_items);
-            let mut delete_confirm_items = vec![];
-            Ui::load_delete_confirm_items(&mut delete_confirm_items);
 
             let frame = terminal
-                .draw(|f| {
-                    app.render(
-                        f,
-                        f.size(),
-                        input,
-                        &items,
-                        &status_items,
-                        &priority_items,
-                        &delete_confirm_items,
-                    )
-                })
+                .draw(|f| app.render(f, f.size(), input, &items, &status_items, &priority_items))
                 .unwrap();
 
             frame.buffer.content.iter().map(|c| c.symbol()).collect()
@@ -4867,8 +4802,6 @@ mod tests {
             Task::load_statues_items(&mut status_items);
             let mut priority_items = vec![];
             Task::load_priority_items(&mut priority_items);
-            let mut delete_confirm_items = vec![];
-            Ui::load_delete_confirm_items(&mut delete_confirm_items);
 
             // projects -> Enter -> tasks (empty) -> h -> help
             app.handle_view_projects(key(KeyCode::Enter), &mut input, &mut items);
@@ -4877,15 +4810,7 @@ mod tests {
             for _ in 0..3 {
                 terminal
                     .draw(|f| {
-                        app.render(
-                            f,
-                            f.size(),
-                            &input,
-                            &items,
-                            &status_items,
-                            &priority_items,
-                            &delete_confirm_items,
-                        )
+                        app.render(f, f.size(), &input, &items, &status_items, &priority_items)
                     })
                     .unwrap();
             }
@@ -5031,24 +4956,12 @@ mod perf_tests {
         Task::load_statues_items(&mut status_items);
         let mut priority_items = Vec::new();
         Task::load_priority_items(&mut priority_items);
-        let mut delete_confirm_items = Vec::new();
-        Ui::load_delete_confirm_items(&mut delete_confirm_items);
 
         let frames = 120;
         let t = Instant::now();
         for _ in 0..frames {
             terminal
-                .draw(|f| {
-                    app.render(
-                        f,
-                        f.size(),
-                        &input,
-                        &items,
-                        &status_items,
-                        &priority_items,
-                        &delete_confirm_items,
-                    )
-                })
+                .draw(|f| app.render(f, f.size(), &input, &items, &status_items, &priority_items))
                 .unwrap();
         }
         println!(
@@ -5063,17 +4976,7 @@ mod perf_tests {
         let t = Instant::now();
         for _ in 0..frames {
             terminal
-                .draw(|f| {
-                    app.render(
-                        f,
-                        f.size(),
-                        &input,
-                        &items,
-                        &status_items,
-                        &priority_items,
-                        &delete_confirm_items,
-                    )
-                })
+                .draw(|f| app.render(f, f.size(), &input, &items, &status_items, &priority_items))
                 .unwrap();
         }
         println!(

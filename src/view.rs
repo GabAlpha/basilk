@@ -218,12 +218,7 @@ impl View {
         Ui::create_modal(f, 60, 18, area, widget)
     }
 
-    pub fn show_delete_item_modal(
-        app: &mut App,
-        confirm_items: &[ListItem],
-        f: &mut Frame,
-        area: Rect,
-    ) {
+    pub fn show_delete_item_modal(app: &mut App, f: &mut Frame, area: Rect) {
         let title = match app.view_mode {
             ViewMode::DeleteTask => &Task::get_current(app).title,
             ViewMode::DeleteProject => &Project::get_current(app).title,
@@ -233,7 +228,7 @@ impl View {
 
         let area = Ui::create_rect_area(30, 5, area);
 
-        let list_widget = List::new(confirm_items.to_vec())
+        let list_widget = List::new(View::delete_confirm_items())
             .highlight_style(Style::default().add_modifier(Modifier::BOLD))
             .highlight_symbol("> ")
             .highlight_spacing(HighlightSpacing::Always)
@@ -241,6 +236,15 @@ impl View {
 
         f.render_widget(Clear, area);
         f.render_stateful_widget(list_widget, area, app.use_state())
+    }
+
+    /// The two fixed options of every delete confirmation. Shared with the
+    /// delete key handlers, which only need the option count for navigation.
+    pub(crate) fn delete_confirm_items() -> Vec<ListItem<'static>> {
+        vec![
+            ListItem::from(Span::styled("Confirm", Style::new().fg(Color::Red))),
+            ListItem::from(Span::styled("Cancel", Style::new().fg(Color::Gray))),
+        ]
     }
 
     pub fn show_select_task_status_modal(
