@@ -207,35 +207,58 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
     }
 
-    pub fn create(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
+    /// Create a task in the selected project. Returns `false` (without
+    /// touching any data) when the title is empty or already taken by
+    /// another task in the same project: the title is the task's stable
+    /// identity (selection restore, timer binding), so duplicates are
+    /// rejected instead of silently shadowing each other.
+    pub fn create(app: &mut App, items: &mut Vec<ListItem>, value: &str) -> bool {
         if value.is_empty() {
-            return;
+            return false;
         }
 
-        app.projects[app.selected_project_index.selected().unwrap()]
-            .tasks
-            .push(Task {
-                title: value.to_string(),
-                status: TASK_STATUS_UP_NEXT.to_string(),
-                priority: TASK_PRIORITY_NONE,
-                created_at: Some(Self::current_timestamp()),
-                completed_at: None,
-                note: "".to_string(),
-                time_spent_secs: 0,
-                estimated_hours: 0,
-            });
+        let project = &mut app.projects[app.selected_project_index.selected().unwrap()];
+        if project.tasks.iter().any(|t| t.title == value) {
+            return false;
+        }
+
+        project.tasks.push(Task {
+            title: value.to_string(),
+            status: TASK_STATUS_UP_NEXT.to_string(),
+            priority: TASK_PRIORITY_NONE,
+            created_at: Some(Self::current_timestamp()),
+            completed_at: None,
+            note: "".to_string(),
+            time_spent_secs: 0,
+            estimated_hours: 0,
+        });
 
         Json::write(&app.projects).unwrap();
-        Task::load_items(app, items)
+        Task::load_items(app, items);
+        true
     }
 
-    pub fn rename(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
-        app.projects[app.selected_project_index.selected().unwrap()].tasks
-            [app.selected_task_index.selected().unwrap()]
-        .title = value.to_string();
+    /// Rename the selected task. Returns `false` (without touching any
+    /// data) when another task in the same project already has the new
+    /// title; renaming to the current title is allowed.
+    pub fn rename(app: &mut App, items: &mut Vec<ListItem>, value: &str) -> bool {
+        let project = &mut app.projects[app.selected_project_index.selected().unwrap()];
+        let task_index = app.selected_task_index.selected().unwrap();
+
+        if project
+            .tasks
+            .iter()
+            .enumerate()
+            .any(|(i, t)| i != task_index && t.title == value)
+        {
+            return false;
+        }
+
+        project.tasks[task_index].title = value.to_string();
 
         Json::write(&app.projects).unwrap();
-        Task::load_items(app, items)
+        Task::load_items(app, items);
+        true
     }
 
     pub fn update_note(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
@@ -366,9 +389,58 @@ mod tests {
         let mut app = app_with_tasks(vec![]);
         let mut items = vec![];
 
-        Task::create(&mut app, &mut items, "");
+        assert!(!Task::create(&mut app, &mut items, ""));
 
         assert!(app.projects[0].tasks.is_empty());
+    }
+
+    #[test]
+    fn create_with_a_duplicate_title_is_rejected() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = app_with_tasks(vec![make_task("a", TASK_STATUS_UP_NEXT, 1)]);
+        let mut items = vec![];
+        Json::write(&app.projects).unwrap();
+
+        assert!(!Task::create(&mut app, &mut items, "a"));
+
+        assert_eq!(app.projects[0].tasks.len(), 1);
+        assert_eq!(app.projects[0].tasks[0].priority, 1);
+        assert_eq!(Json::read().unwrap(), app.projects);
+    }
+
+    #[test]
+    fn rename_to_a_duplicate_title_is_rejected() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = app_with_tasks(vec![
+            make_task("a", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE),
+            make_task("b", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE),
+        ]);
+        let mut items = vec![];
+        app.selected_task_index.select(Some(1)); // task "b"
+        Json::write(&app.projects).unwrap();
+
+        assert!(!Task::rename(&mut app, &mut items, "a"));
+
+        assert_eq!(app.projects[0].tasks[1].title, "b");
+        assert_eq!(Json::read().unwrap(), app.projects);
+    }
+
+    #[test]
+    fn rename_to_the_current_title_is_allowed() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = app_with_tasks(vec![make_task(
+            "a",
+            TASK_STATUS_UP_NEXT,
+            TASK_PRIORITY_NONE,
+        )]);
+        let mut items = vec![];
+
+        assert!(Task::rename(&mut app, &mut items, "a"));
+
+        assert_eq!(app.projects[0].tasks[0].title, "a");
     }
 
     #[test]

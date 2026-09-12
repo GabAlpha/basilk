@@ -689,7 +689,11 @@ impl App {
                 let old_title = Task::get_current(self).title.clone();
                 let new_title = input.value().to_string();
 
-                Task::rename(self, items, &new_title);
+                // A duplicate title is rejected: keep the input and stay in
+                // the rename view so the user can pick another name.
+                if !Task::rename(self, items, &new_title) {
+                    return KeyAction::None;
+                }
                 input.reset();
 
                 // Keep a running timer bound to the renamed task
@@ -768,9 +772,11 @@ impl App {
         use KeyCode::*;
         match key.code {
             Enter => {
-                Task::create(self, items, input.value());
-
-                App::change_view(self, ViewMode::ViewTasks);
+                // Empty and duplicate titles are rejected: keep the input
+                // and stay in the add view so nothing is silently dropped.
+                if Task::create(self, items, input.value()) {
+                    App::change_view(self, ViewMode::ViewTasks);
+                }
             }
             Esc => {
                 App::change_view(self, ViewMode::ViewTasks);
@@ -2919,6 +2925,57 @@ mod tests {
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
             assert_eq!(app.projects[0].tasks.len(), count + 1);
             assert_eq!(items.len(), count + 1);
+        }
+
+        #[test]
+        fn add_task_enter_with_a_duplicate_title_stays_in_the_view() {
+            let _guard = ENV_LOCK.lock().unwrap();
+            let _dir = setup_temp_config();
+            let mut app = tasks_app();
+            app.view_mode = ViewMode::AddTask;
+            let mut items = vec![];
+            Task::load_items(&mut app, &mut items);
+            let count = app.projects[0].tasks.len();
+            let mut input = input_with("a"); // already exists
+
+            app.handle_add_task(key(KeyCode::Enter), &mut input, &mut items);
+
+            assert_eq!(app.view_mode, ViewMode::AddTask);
+            assert_eq!(app.projects[0].tasks.len(), count);
+            assert_eq!(input.value(), "a"); // input kept for another try
+        }
+
+        #[test]
+        fn add_task_enter_with_an_empty_title_stays_in_the_view() {
+            let _guard = ENV_LOCK.lock().unwrap();
+            let _dir = setup_temp_config();
+            let mut app = tasks_app();
+            app.view_mode = ViewMode::AddTask;
+            let mut items = vec![];
+            let count = app.projects[0].tasks.len();
+            let mut input = Input::default();
+
+            app.handle_add_task(key(KeyCode::Enter), &mut input, &mut items);
+
+            assert_eq!(app.view_mode, ViewMode::AddTask);
+            assert_eq!(app.projects[0].tasks.len(), count);
+        }
+
+        #[test]
+        fn rename_task_enter_with_a_duplicate_title_stays_in_the_view() {
+            let _guard = ENV_LOCK.lock().unwrap();
+            let _dir = setup_temp_config();
+            let mut app = tasks_app(); // selected task is "a", "b" exists
+            app.view_mode = ViewMode::RenameTask;
+            let mut items = vec![];
+            Task::load_items(&mut app, &mut items);
+            let mut input = input_with("b");
+
+            app.handle_rename_task(key(KeyCode::Enter), &mut input, &mut items);
+
+            assert_eq!(app.view_mode, ViewMode::RenameTask);
+            assert_eq!(Task::get_current(&mut app).title, "a");
+            assert_eq!(input.value(), "b"); // input kept for another try
         }
 
         #[test]
