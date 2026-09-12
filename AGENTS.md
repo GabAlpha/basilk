@@ -17,7 +17,7 @@ Basilk is a TUI-based kanban task manager written in Rust using `ratatui`.
 
 - `src/main.rs`: Entry point, terminal initialization, main event loop, and app state management.
 - `src/app.rs` (Wait, I saw `App` in `main.rs`, let me check if there is a separate file or it's all in `main.rs`): App struct and core logic are in `main.rs`.
-- `src/cli.rs`: Simple CLI argument handling (e.g., `--version`).
+- `src/cli.rs`: Simple CLI argument handling (`--version` prints the version, `--help`/`-h` prints the `USAGE` text; both exit without starting the TUI).
 - `src/config.rs`: Configuration management (TOML format).
 - `src/json.rs`: Data persistence layer (JSON format).
 - `src/markdown.rs`: Markdown → ratatui `Text` renderer (`pulldown-cmark` event stream + style stack) used by the note preview.
@@ -71,7 +71,7 @@ The `App` struct in `main.rs` manages the application state, including selected 
   - **Event loop**: `App::run_with_source` drives the whole draw/dispatch/tick loop against an injected `KeySource`; tests feed it a queue of synthetic `KeyEvent`s (see `tests::event_loop`). `CrosstermSource` (the real terminal poll/read) is the one `KeySource` that tests cannot drive in-process.
   - **Rendering**: `App::render` (and the `View::show_*` functions) are exercised with `ratatui::TestBackend` across every `ViewMode`, including the timer/help/details/delete modals and the board view; `tests::render` asserts on the drawn buffer content (`CompletedFrame::buffer`).
   - **Key handlers**: every `App::handle_*` method has direct unit tests (`tests::handlers`). Note that handlers do **not** set `view_mode` themselves — the `handle_key` dispatcher does — so tests must set `app.view_mode` before calling a handler that depends on `use_state()` (navigation, modal lists).
-  - **CLI**: `Cli::parse` is pure and unit-tested; the `--version` print/exit lives in `main` (uncovered glue) and is verified end-to-end by `tests/cli.rs`, which spawns the real binary via `CARGO_BIN_EXE_basilk`.
+  - **CLI**: `Cli::parse` is pure and unit-tested; the `--version` / `--help` print/exit lives in `main` (uncovered glue) and is verified end-to-end by `tests/cli.rs`, which spawns the real binary via `CARGO_BIN_EXE_basilk`.
 - **Migrations**: If you change the data schema (e.g., in `Project` or `Task` structs), you **must** add a new migration in `migration.rs` and update `JSON_VERSIONS`.
 
 ## Configuration

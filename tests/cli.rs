@@ -1,6 +1,6 @@
 //! End-to-end checks that spawn the real binary. These verify the parts of
 //! the program that cannot run inside a unit test (process exit on
-//! `--version`, terminal setup on startup).
+//! `--version` / `--help`, terminal setup on startup).
 
 use std::process::Command;
 
@@ -17,4 +17,20 @@ fn version_flag_prints_the_version_and_exits_successfully() {
         env!("CARGO_PKG_VERSION"),
         "--version must print exactly the package version"
     );
+}
+
+#[test]
+fn help_flags_print_the_usage_and_exit_successfully() {
+    for flag in ["--help", "-h"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_basilk"))
+            .arg(flag)
+            .output()
+            .expect("failed to spawn basilk");
+
+        assert!(out.status.success(), "{flag}: expected exit code 0");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("Usage: basilk"), "{flag}: missing usage");
+        assert!(stdout.contains("--version"), "{flag}: missing --version");
+        assert!(stdout.contains("--help"), "{flag}: missing --help");
+    }
 }

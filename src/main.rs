@@ -160,9 +160,16 @@ fn restore_terminal() -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    if Cli::parse(env::args().skip(1)) == CliAction::ShowVersion {
-        print!(env!("CARGO_PKG_VERSION"));
-        exit(0);
+    match Cli::parse(env::args().skip(1)) {
+        CliAction::ShowVersion => {
+            print!(env!("CARGO_PKG_VERSION"));
+            exit(0);
+        }
+        CliAction::ShowHelp => {
+            print!("{}", cli::USAGE);
+            exit(0);
+        }
+        CliAction::Run => {}
     }
 
     // Check the version of the json file
