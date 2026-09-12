@@ -34,20 +34,19 @@ impl Project {
         for project in app.projects.iter() {
             let tasks = &project.tasks;
 
-            let done_tasks: Vec<Task> = tasks
-                .clone()
-                .into_iter()
+            let done_tasks = tasks
+                .iter()
                 .filter(|t| t.status == TASK_STATUS_DONE)
-                .collect();
+                .count();
 
             let percentage = if tasks.is_empty() {
                 0
             } else {
-                (done_tasks.len() * 100) / tasks.len()
+                (done_tasks * 100) / tasks.len()
             };
 
             let lines = vec![Line::from(vec![
-                Span::raw(format!("[{}/{}] ", done_tasks.len(), tasks.len(),)).style(
+                Span::raw(format!("[{}/{}] ", done_tasks, tasks.len())).style(
                     Style::default().fg(Project::get_indicator_done_tasks_color(percentage)),
                 ),
                 Span::raw(project.title.clone()),
