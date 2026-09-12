@@ -21,7 +21,7 @@ impl Project {
     fn get_indicator_done_tasks_color(percentage: usize) -> ratatui::prelude::Color {
         match percentage {
             0 => Color::DarkGray,
-            p if (25..=50).contains(&p) => Color::LightMagenta,
+            p if (1..=50).contains(&p) => Color::LightMagenta,
             p if p > 50 && p < 100 => Color::LightYellow,
             100 => Color::LightGreen,
             _ => Color::White,
@@ -168,6 +168,10 @@ mod tests {
     fn done_tasks_color_thresholds() {
         assert_eq!(Project::get_indicator_done_tasks_color(0), Color::DarkGray);
         assert_eq!(
+            Project::get_indicator_done_tasks_color(1),
+            Color::LightMagenta
+        );
+        assert_eq!(
             Project::get_indicator_done_tasks_color(25),
             Color::LightMagenta
         );
@@ -184,6 +188,6 @@ mod tests {
             Color::LightGreen
         );
         // Values outside 0..=100 fall back to white
-        assert_eq!(Project::get_indicator_done_tasks_color(1), Color::White);
+        assert_eq!(Project::get_indicator_done_tasks_color(101), Color::White);
     }
 }
