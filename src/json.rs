@@ -202,7 +202,19 @@ impl Json {
             data,
             notes,
         };
-        fs::write(path, to_string(&wrapper).unwrap()).unwrap();
+        let json = to_string(&wrapper).unwrap();
+
+        // Write to a temp file in the same directory and rename it over the
+        // target, so an interrupted write never leaves a truncated data file
+        // behind (the rename is atomic only within one filesystem).
+        let mut tmp_name = path.file_name().unwrap().to_os_string();
+        tmp_name.push(".tmp");
+        let tmp_path = path.with_file_name(tmp_name);
+
+        if let Err(e) = fs::write(&tmp_path, &json).and_then(|()| fs::rename(&tmp_path, path)) {
+            let _ = fs::remove_file(&tmp_path);
+            panic!("failed to write {}: {e}", path.display());
+        }
     }
 }
 
@@ -282,6 +294,23 @@ mod tests {
         // ...and a notes write must not drop projects
         Json::write_notes(vec![]);
         assert_eq!(Json::read(), projects);
+    }
+
+    #[test]
+    fn write_does_not_leave_a_temp_file_behind() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+        Json::check().unwrap();
+
+        Json::write(vec![]);
+
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != DATA_FILE_NAME)
+            .collect();
+        assert!(leftovers.is_empty(), "leftover files: {leftovers:?}");
     }
 
     #[test]
