@@ -5007,7 +5007,7 @@ mod perf_tests {
         let _dir = setup_temp_config();
         let app2 = big_app(2000, 1);
         let t = Instant::now();
-        Json::write(app2.projects.clone()).unwrap();
+        Json::write(&app2.projects).unwrap();
         println!("Json::write @2000 tasks: {:?}", t.elapsed());
         let t = Instant::now();
         let _p = Json::read().unwrap();

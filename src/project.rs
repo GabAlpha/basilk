@@ -71,14 +71,14 @@ impl Project {
             tasks: vec![],
         });
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Project::load_items(app, items)
     }
 
     pub fn rename(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
         app.projects[app.selected_project_index.selected().unwrap()].title = value.to_string();
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Project::load_items(app, items)
     }
 
@@ -86,7 +86,7 @@ impl Project {
         app.projects
             .remove(app.selected_project_index.selected().unwrap());
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Project::load_items(app, items)
     }
 }

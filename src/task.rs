@@ -225,7 +225,7 @@ impl Task {
                 estimated_hours: 0,
             });
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Task::load_items(app, items)
     }
 
@@ -234,7 +234,7 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
         .title = value.to_string();
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Task::load_items(app, items)
     }
 
@@ -243,7 +243,7 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
         .note = value.to_string();
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Task::load_items(app, items)
     }
 
@@ -252,7 +252,7 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
         .estimated_hours = hours;
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Task::load_items(app, items)
     }
 
@@ -272,7 +272,7 @@ impl Task {
             task.completed_at = None;
         }
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Task::load_items(app, items)
     }
 
@@ -281,7 +281,7 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
         .priority = value;
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Task::load_items(app, items)
     }
 
@@ -315,7 +315,7 @@ impl Task {
 
         task.time_spent_secs += secs;
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
     }
 
     pub fn delete(app: &mut App, items: &mut Vec<ListItem>) {
@@ -323,7 +323,7 @@ impl Task {
             .tasks
             .remove(app.selected_task_index.selected().unwrap());
 
-        Json::write(app.projects.clone()).unwrap();
+        Json::write(&app.projects).unwrap();
         Task::load_items(app, items)
     }
 }

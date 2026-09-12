@@ -77,14 +77,14 @@ impl Note {
             updated_at: None,
         });
 
-        Json::write_notes(app.notes.clone()).unwrap();
+        Json::write_notes(&app.notes).unwrap();
         Note::load_items(app, items)
     }
 
     pub fn rename(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
         app.notes[app.selected_note_index.selected().unwrap()].title = value.to_string();
 
-        Json::write_notes(app.notes.clone()).unwrap();
+        Json::write_notes(&app.notes).unwrap();
         Note::load_items(app, items)
     }
 
@@ -93,14 +93,14 @@ impl Note {
         note.body = value.to_string();
         note.updated_at = Some(Self::current_timestamp());
 
-        Json::write_notes(app.notes.clone()).unwrap();
+        Json::write_notes(&app.notes).unwrap();
     }
 
     pub fn delete(app: &mut App, items: &mut Vec<ListItem>) {
         app.notes
             .remove(app.selected_note_index.selected().unwrap());
 
-        Json::write_notes(app.notes.clone()).unwrap();
+        Json::write_notes(&app.notes).unwrap();
         Note::load_items(app, items)
     }
 }
