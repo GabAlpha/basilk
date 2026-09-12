@@ -82,7 +82,13 @@ impl Note {
     }
 
     pub fn rename(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
-        app.notes[app.selected_note_index.selected().unwrap()].title = value.to_string();
+        if value.is_empty() {
+            return;
+        }
+
+        let note = &mut app.notes[app.selected_note_index.selected().unwrap()];
+        note.title = value.to_string();
+        note.updated_at = Some(Self::current_timestamp());
 
         Json::write_notes(&app.notes).unwrap();
         Note::load_items(app, items)
@@ -158,7 +164,22 @@ mod tests {
         Note::rename(&mut app, &mut items, "new");
 
         assert_eq!(app.notes[0].title, "new");
+        assert!(app.notes[0].updated_at.is_some());
         assert_eq!(Json::read_notes()[0].title, "new");
+    }
+
+    #[test]
+    fn rename_with_empty_value_is_a_no_op() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = make_app(vec![]);
+        app.notes = vec![make_note("old", "")];
+        let mut items = vec![];
+
+        Note::rename(&mut app, &mut items, "");
+
+        assert_eq!(app.notes[0].title, "old");
+        assert_eq!(app.notes[0].updated_at, None);
     }
 
     #[test]

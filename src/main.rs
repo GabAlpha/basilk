@@ -3578,6 +3578,21 @@ mod tests {
         }
 
         #[test]
+        fn rename_note_enter_with_an_empty_title_keeps_the_note() {
+            let _guard = ENV_LOCK.lock().unwrap();
+            let _dir = setup_temp_config();
+            let mut app = make_app(vec![]);
+            app.notes = vec![note("old", "")];
+            let mut input = Input::default();
+            let mut items = vec![];
+
+            app.handle_rename_note(key(KeyCode::Enter), &mut input, &mut items);
+
+            assert_eq!(app.view_mode, ViewMode::ViewNotes);
+            assert_eq!(app.notes[0].title, "old");
+        }
+
+        #[test]
         fn rename_note_esc_cancels() {
             let mut app = make_app(vec![]);
             app.notes = vec![note("old", "")];
