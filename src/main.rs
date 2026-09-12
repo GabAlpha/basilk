@@ -236,7 +236,7 @@ impl App {
         Project::load_items(self, &mut items);
 
         let mut status_items: Vec<ListItem> = vec![];
-        Task::load_statues_items(&mut status_items);
+        Task::load_statuses_items(&mut status_items);
 
         let mut priority_items: Vec<ListItem> = vec![];
         Task::load_priority_items(&mut priority_items);
@@ -2834,7 +2834,7 @@ mod tests {
             app.view_mode = ViewMode::ChangeStatusTask;
             let mut items = vec![];
             let mut status_items = vec![];
-            Task::load_statues_items(&mut status_items);
+            Task::load_statuses_items(&mut status_items);
 
             let action =
                 app.handle_change_status_task(key(KeyCode::Down), &mut items, &status_items);
@@ -3994,7 +3994,7 @@ mod tests {
             let mut items = vec![];
             Task::load_items(&mut app, &mut items);
             let mut status_items = vec![];
-            Task::load_statues_items(&mut status_items);
+            Task::load_statuses_items(&mut status_items);
             let mut priority_items = vec![];
             Task::load_priority_items(&mut priority_items);
 
@@ -4461,7 +4461,7 @@ mod tests {
             let mut items = vec![];
             Project::load_items(app, &mut items);
             let mut status_items = vec![];
-            Task::load_statues_items(&mut status_items);
+            Task::load_statuses_items(&mut status_items);
             let mut priority_items = vec![];
             Task::load_priority_items(&mut priority_items);
 
@@ -4799,7 +4799,7 @@ mod tests {
             let mut items = vec![];
             Project::load_items(&mut app, &mut items);
             let mut status_items = vec![];
-            Task::load_statues_items(&mut status_items);
+            Task::load_statuses_items(&mut status_items);
             let mut priority_items = vec![];
             Task::load_priority_items(&mut priority_items);
 
@@ -4953,7 +4953,7 @@ mod perf_tests {
         let mut terminal = Terminal::new(backend).unwrap();
         let input = Input::default();
         let mut status_items = Vec::new();
-        Task::load_statues_items(&mut status_items);
+        Task::load_statuses_items(&mut status_items);
         let mut priority_items = Vec::new();
         Task::load_priority_items(&mut priority_items);
 

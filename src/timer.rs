@@ -70,10 +70,7 @@ impl TimerState {
     }
 
     pub fn elapsed(&self) -> Duration {
-        let running = self
-            .started_at
-            .map(|t| t.elapsed())
-            .unwrap_or(Duration::ZERO);
+        let running = self.started_at.map_or(Duration::ZERO, |t| t.elapsed());
         self.accumulated + running
     }
 
