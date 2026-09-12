@@ -111,7 +111,7 @@ impl Json {
                 version_state.to_string(),
                 migration_data.clone(),
                 wrapper.notes.clone(),
-            );
+            )?;
         }
 
         Ok(true)
@@ -119,8 +119,9 @@ impl Json {
 
     /// No current data file: migrate the oldest legacy versioned file into
     /// the new format, or seed a fresh empty data file when none exists.
-    /// After a legacy migration the whole check re-runs so that any further
-    /// migrations are applied on top.
+    /// After a legacy migration the whole check re-runs to verify the new
+    /// file and apply any further migrations on top; the legacy file is
+    /// removed only once that verification passed.
     fn check_legacy_files(
         mut version_state: MutexGuard<String>,
         data_path: &PathBuf,
@@ -144,19 +145,17 @@ impl Json {
 
         version_state.clear();
         version_state.push_str(old_version);
-        let wrapper = DataWrapper {
-            version: old_version.to_string(),
-            data,
-            notes: vec![],
-        };
-        fs::write(data_path, to_string(&wrapper).unwrap()).unwrap();
+        Json::write_internal(data_path, version_state.to_string(), data, vec![])?;
 
-        // Optionally delete old file
+        // Verify the rewritten file (and apply further migrations) before
+        // removing the legacy copy.
+        drop(version_state);
+        let migrated = Json::check()?;
+
+        // Best-effort cleanup; a leftover legacy file is harmless.
         let _ = fs::remove_file(old_path);
 
-        // Re-run check to apply any further migrations
-        drop(version_state);
-        Json::check()
+        Ok(migrated)
     }
 
     pub fn read() -> Vec<Project> {
@@ -176,7 +175,7 @@ impl Json {
         let version = VERSION.lock().unwrap().to_string();
         let path = Json::get_data_path();
 
-        Json::write_internal(&path, version, projects, Json::read_notes());
+        Json::write_internal(&path, version, projects, Json::read_notes()).unwrap();
     }
 
     pub fn read_notes() -> Vec<Note> {
@@ -193,10 +192,15 @@ impl Json {
         let version = VERSION.lock().unwrap().to_string();
         let path = Json::get_data_path();
 
-        Json::write_internal(&path, version, Json::read(), notes);
+        Json::write_internal(&path, version, Json::read(), notes).unwrap();
     }
 
-    fn write_internal(path: &PathBuf, version: String, data: Vec<Project>, notes: Vec<Note>) {
+    fn write_internal(
+        path: &PathBuf,
+        version: String,
+        data: Vec<Project>,
+        notes: Vec<Note>,
+    ) -> Result<(), Box<dyn Error>> {
         let wrapper = DataWrapper {
             version,
             data,
@@ -213,8 +217,10 @@ impl Json {
 
         if let Err(e) = fs::write(&tmp_path, &json).and_then(|()| fs::rename(&tmp_path, path)) {
             let _ = fs::remove_file(&tmp_path);
-            panic!("failed to write {}: {e}", path.display());
+            return Err(format!("failed to write {}: {e}", path.display()).into());
         }
+
+        Ok(())
     }
 }
 
@@ -371,5 +377,25 @@ mod tests {
         // Migrations reset priority to NONE and clear the note
         assert_eq!(projects[0].tasks[0].priority, TASK_PRIORITY_NONE);
         assert_eq!(projects[0].tasks[0].note, "");
+    }
+
+    #[test]
+    fn failed_legacy_migration_keeps_the_old_file() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+
+        let old_path = Json::get_json_path(JSON_VERSIONS[0].to_string());
+        fs::write(&old_path, to_string(&Vec::<Project>::new()).unwrap()).unwrap();
+
+        // A directory where the data file should be makes the rename fail,
+        // so the migration errors out before touching the legacy file.
+        fs::create_dir(Json::get_data_path()).unwrap();
+
+        assert!(Json::check().is_err());
+        assert!(
+            old_path.is_file(),
+            "legacy file survives a failed migration"
+        );
     }
 }

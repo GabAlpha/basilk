@@ -43,7 +43,7 @@ The `App` struct in `main.rs` manages the application state, including selected 
 - Data is stored in `basilk_data.json` (a versioned wrapper around the project list, plus a global `notes` list) in the user's config directory; older releases used per-version files (e.g., `911fc.json`) that are migrated on startup.
 - `Json::read()` and `Json::write()` handle loading and saving the entire project list; `Json::read_notes()` / `Json::write_notes()` do the same for notes. Both write paths read the counterpart back from disk first, so writing projects never drops notes and vice versa. Writes are atomic: the payload goes to a sibling `basilk_data.json.tmp` file which is then renamed over the target, so an interrupted write cannot leave a truncated data file.
 - Set the `BASILK_CONFIG_DIR` env var to redirect storage (used by tests with a temp dir).
-- Migrations are handled in `migration.rs` by mapping version hashes to transformation functions.
+- Migrations are handled in `migration.rs` by mapping version hashes to transformation functions. A legacy migration deletes the old versioned file only after the rewritten `basilk_data.json` verifies (a recursive `Json::check()`), and the deletion is best-effort.
 
 ### TUI Logic
 - Uses `ratatui` with `crossterm` backend.

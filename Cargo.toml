@@ -1,6 +1,6 @@
 [package]
 name = "basilk"
-version = "0.2.7"
+version = "0.2.8"
 edition = "2021"
 description = "A Terminal User Interface (TUI) to manage your tasks with minimal kanban logic"
 license = "MIT OR Apache-2.0"
