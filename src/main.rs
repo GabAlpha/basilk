@@ -4776,7 +4776,7 @@ mod tests {
             assert!(text.contains("Time Consumed:"));
             assert!(text.contains("Time Spent:"));
             assert!(text.contains("1h 30m"));
-            assert!(text.contains("Estimate: 3h (50.00% spent)"));
+            assert!(text.contains("Estimate: 3h (50% spent)"));
         }
 
         #[test]

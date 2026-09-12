@@ -505,15 +505,9 @@ impl View {
         ]));
         lines.push(Line::raw(""));
 
-        let estimate_text = if task.estimated_hours > 0 {
-            format!(
-                "{}h ({:.2}% spent)",
-                task.estimated_hours,
-                task.time_spent_secs as f64 / task.estimated_hours.saturating_mul(3600) as f64
-                    * 100.0,
-            )
-        } else {
-            "none".to_string()
+        let estimate_text = match task.estimate_progress(0) {
+            Some(pct) => format!("{}h ({}% spent)", task.estimated_hours, pct),
+            None => "none".to_string(),
         };
         lines.push(Line::from(vec![
             Span::styled("Estimate: ", Style::default().fg(Color::Cyan)),
