@@ -539,34 +539,37 @@ impl View {
     /// scrollable via `app.note_scroll` (clamped here against the wrapped
     /// content height so `G` can just set `u16::MAX`).
     pub fn show_note(app: &mut App, f: &mut Frame, area: Rect) {
-        let (title, body) = {
+        // Both the rendered text and the title are owned, so the borrow of
+        // the current note ends here and `note_scroll` can be mutated below
+        // without cloning the body first.
+        let (text, title) = {
             let note = Note::get_current(app);
-            (note.title.clone(), note.body.clone())
-        };
-
-        let text = if body.trim().is_empty() {
-            Text::from(Line::from(Span::styled(
-                "empty note — press e to write some Markdown",
-                Style::default()
-                    .fg(Color::DarkGray)
-                    .add_modifier(Modifier::ITALIC),
-            )))
-        } else {
-            render_markdown(&body)
+            let text = if note.body.trim().is_empty() {
+                Text::from(Line::from(Span::styled(
+                    "empty note — press e to write some Markdown",
+                    Style::default()
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::ITALIC),
+                )))
+            } else {
+                render_markdown(&note.body)
+            };
+            (text, Util::get_spaced_title(&note.title))
         };
 
         let inner_height = area.height.saturating_sub(2) as usize;
         let content_lines = wrapped_line_count(&text, area.width.saturating_sub(2));
 
-        let paragraph = Paragraph::new(text)
-            .wrap(Wrap { trim: false })
-            .block(Block::bordered().title(Util::get_spaced_title(&title)));
-
         app.note_scroll = app
             .note_scroll
             .min(content_lines.saturating_sub(inner_height) as u16);
+        let scroll = app.note_scroll;
 
-        f.render_widget(paragraph.scroll((app.note_scroll, 0)), area);
+        let paragraph = Paragraph::new(text)
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered().title(title));
+
+        f.render_widget(paragraph.scroll((scroll, 0)), area);
     }
 
     /// Full-page note editor: the `tui-textarea` created when entering
