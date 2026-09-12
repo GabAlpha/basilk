@@ -283,8 +283,8 @@ impl App {
         key: KeyEvent,
         input: &mut Input,
         items: &mut Vec<ListItem>,
-        status_items: &Vec<ListItem>,
-        priority_items: &Vec<ListItem>,
+        status_items: &[ListItem],
+        priority_items: &[ListItem],
     ) -> KeyAction {
         match self.view_mode {
             ViewMode::ViewProjects => self.handle_view_projects(key, input, items),
@@ -315,7 +315,7 @@ impl App {
             ViewMode::ViewNote => self.handle_view_note(key, items),
             ViewMode::EditNote => self.handle_edit_note(key),
             ViewMode::InfoMigration => {
-                App::change_view(self, ViewMode::ViewProjects);
+                self.change_view(ViewMode::ViewProjects);
                 KeyAction::None
             }
         }
@@ -331,7 +331,7 @@ impl App {
         match key.code {
             Char('h') => {
                 self.previous_view_mode = ViewMode::ViewProjects;
-                App::change_view(self, ViewMode::ViewHelp);
+                self.change_view(ViewMode::ViewHelp);
             }
             Enter | Right | Char('l') => {
                 if items.is_empty() {
@@ -347,30 +347,28 @@ impl App {
                     self.board_sync();
                 }
 
-                App::change_view(self, ViewMode::ViewTasks);
+                self.change_view(ViewMode::ViewTasks);
             }
             Char('r') => {
                 if items.is_empty() {
                     return KeyAction::Skip;
                 }
 
-                *input = input
-                    .clone()
-                    .with_value(Project::get_current(self).title.clone());
+                *input = Input::default().with_value(Project::get_current(self).title.clone());
 
-                App::change_view(self, ViewMode::RenameProject);
+                self.change_view(ViewMode::RenameProject);
             }
             Char('n') => {
                 input.reset();
 
-                App::change_view(self, ViewMode::AddProject);
+                self.change_view(ViewMode::AddProject);
             }
             Char('d') => {
                 if items.is_empty() {
                     return KeyAction::Skip;
                 }
 
-                App::change_view(self, ViewMode::DeleteProject);
+                self.change_view(ViewMode::DeleteProject);
             }
             Down | Tab | Char('j') => {
                 self.next(items);
@@ -382,17 +380,17 @@ impl App {
                 self.previous_view_mode = ViewMode::ViewProjects;
 
                 if self.timer.is_some() {
-                    App::change_view(self, ViewMode::TimerTask);
+                    self.change_view(ViewMode::TimerTask);
                 } else {
                     input.reset();
 
-                    App::change_view(self, ViewMode::SetCountdown);
+                    self.change_view(ViewMode::SetCountdown);
                 }
             }
             Char('m') => {
                 Note::load_items(self, items);
 
-                App::change_view(self, ViewMode::ViewNotes);
+                self.change_view(ViewMode::ViewNotes);
             }
             Char('q') => {
                 return KeyAction::Quit;
@@ -414,12 +412,12 @@ impl App {
                 Project::rename(self, items, input.value());
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewProjects);
+                self.change_view(ViewMode::ViewProjects);
             }
             Esc => {
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewProjects);
+                self.change_view(ViewMode::ViewProjects);
             }
             _ => {
                 input.handle_event(&Event::Key(key));
@@ -437,7 +435,7 @@ impl App {
         use KeyCode::*;
         match key.code {
             Esc => {
-                App::change_view(self, ViewMode::ViewProjects);
+                self.change_view(ViewMode::ViewProjects);
             }
             Enter => {
                 if !input.value().is_empty() {
@@ -446,7 +444,7 @@ impl App {
                         .select(Some(self.projects.len() - 1));
                 }
 
-                App::change_view(self, ViewMode::ViewProjects);
+                self.change_view(ViewMode::ViewProjects);
             }
             _ => {
                 input.handle_event(&Event::Key(key));
@@ -489,7 +487,7 @@ impl App {
                 }
             }
             self.delete_confirm_index.select(Some(0));
-            App::change_view(self, ViewMode::ViewProjects);
+            self.change_view(ViewMode::ViewProjects);
         }
         KeyAction::None
     }
@@ -514,12 +512,12 @@ impl App {
         match key.code {
             Char('h') => {
                 self.previous_view_mode = ViewMode::ViewTasks;
-                App::change_view(self, ViewMode::ViewHelp);
+                self.change_view(ViewMode::ViewHelp);
             }
             Esc => {
                 Project::load_items(self, items);
 
-                App::change_view(self, ViewMode::ViewProjects);
+                self.change_view(ViewMode::ViewProjects);
             }
             Left => {
                 if self.board_view {
@@ -527,7 +525,7 @@ impl App {
                 } else {
                     Project::load_items(self, items);
 
-                    App::change_view(self, ViewMode::ViewProjects);
+                    self.change_view(ViewMode::ViewProjects);
                 }
             }
             Right => {
@@ -556,7 +554,7 @@ impl App {
 
                 self.selected_status_task_index.select(Some(index));
 
-                App::change_view(self, ViewMode::ChangeStatusTask);
+                self.change_view(ViewMode::ChangeStatusTask);
             }
             Char('p') => {
                 if no_current_task {
@@ -570,48 +568,44 @@ impl App {
 
                 self.selected_priority_task_index.select(Some(index));
 
-                App::change_view(self, ViewMode::ChangePriorityTask);
+                self.change_view(ViewMode::ChangePriorityTask);
             }
             Char('r') => {
                 if no_current_task {
                     return KeyAction::Skip;
                 }
 
-                *input = input
-                    .clone()
-                    .with_value(Task::get_current(self).title.clone());
+                *input = Input::default().with_value(Task::get_current(self).title.clone());
 
-                App::change_view(self, ViewMode::RenameTask);
+                self.change_view(ViewMode::RenameTask);
             }
             Char('n') => {
                 input.reset();
 
-                App::change_view(self, ViewMode::AddTask);
+                self.change_view(ViewMode::AddTask);
             }
             Char('d') => {
                 if no_current_task {
                     return KeyAction::Skip;
                 }
 
-                App::change_view(self, ViewMode::DeleteTask);
+                self.change_view(ViewMode::DeleteTask);
             }
             Char('v') => {
                 if no_current_task {
                     return KeyAction::Skip;
                 }
 
-                App::change_view(self, ViewMode::ViewTaskDetails);
+                self.change_view(ViewMode::ViewTaskDetails);
             }
             Char('e') => {
                 if no_current_task {
                     return KeyAction::Skip;
                 }
 
-                *input = input
-                    .clone()
-                    .with_value(Task::get_current(self).note.clone());
+                *input = Input::default().with_value(Task::get_current(self).note.clone());
 
-                App::change_view(self, ViewMode::EditTaskNote);
+                self.change_view(ViewMode::EditTaskNote);
             }
             Down | Tab | Char('j') => {
                 if self.board_view {
@@ -639,25 +633,25 @@ impl App {
                 self.previous_view_mode = ViewMode::ViewTasks;
 
                 if self.timer.is_some() {
-                    App::change_view(self, ViewMode::TimerTask);
+                    self.change_view(ViewMode::TimerTask);
                 } else if !no_current_task {
                     let project_index = self.selected_project_index.selected().unwrap();
                     let task_title = Task::get_current(self).title.clone();
 
                     self.timer = Some(TimerState::new_stopwatch(project_index, task_title));
 
-                    App::change_view(self, ViewMode::TimerTask);
+                    self.change_view(ViewMode::TimerTask);
                 }
             }
             Char('c') => {
                 self.previous_view_mode = ViewMode::ViewTasks;
 
                 if self.timer.is_some() {
-                    App::change_view(self, ViewMode::TimerTask);
+                    self.change_view(ViewMode::TimerTask);
                 } else {
                     input.reset();
 
-                    App::change_view(self, ViewMode::SetCountdown);
+                    self.change_view(ViewMode::SetCountdown);
                 }
             }
             Char('q') => {
@@ -697,12 +691,12 @@ impl App {
                     }
                 }
 
-                App::change_view(self, ViewMode::ViewTasks);
+                self.change_view(ViewMode::ViewTasks);
             }
             Esc => {
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewTasks);
+                self.change_view(ViewMode::ViewTasks);
             }
             _ => {
                 input.handle_event(&Event::Key(key));
@@ -715,7 +709,7 @@ impl App {
         &mut self,
         key: KeyEvent,
         items: &mut Vec<ListItem>,
-        status_items: &Vec<ListItem>,
+        status_items: &[ListItem],
     ) -> KeyAction {
         if self.handle_modal_nav(key.code, status_items, ViewMode::ViewTasks) {
             return KeyAction::Skip;
@@ -728,7 +722,7 @@ impl App {
             );
 
             self.selected_status_task_index.select(Some(0));
-            App::change_view(self, ViewMode::ViewTasks);
+            self.change_view(ViewMode::ViewTasks);
         }
         KeyAction::None
     }
@@ -737,7 +731,7 @@ impl App {
         &mut self,
         key: KeyEvent,
         items: &mut Vec<ListItem>,
-        priority_items: &Vec<ListItem>,
+        priority_items: &[ListItem],
     ) -> KeyAction {
         if self.handle_modal_nav(key.code, priority_items, ViewMode::ViewTasks) {
             return KeyAction::Skip;
@@ -750,7 +744,7 @@ impl App {
             );
 
             self.selected_priority_task_index.select(Some(0));
-            App::change_view(self, ViewMode::ViewTasks);
+            self.change_view(ViewMode::ViewTasks);
         }
         KeyAction::None
     }
@@ -767,11 +761,11 @@ impl App {
                 // Empty and duplicate titles are rejected: keep the input
                 // and stay in the add view so nothing is silently dropped.
                 if Task::create(self, items, input.value()) {
-                    App::change_view(self, ViewMode::ViewTasks);
+                    self.change_view(ViewMode::ViewTasks);
                 }
             }
             Esc => {
-                App::change_view(self, ViewMode::ViewTasks);
+                self.change_view(ViewMode::ViewTasks);
             }
             _ => {
                 input.handle_event(&Event::Key(key));
@@ -800,7 +794,7 @@ impl App {
                 self.delete_current_task(items);
             }
             self.delete_confirm_index.select(Some(0));
-            App::change_view(self, ViewMode::ViewTasks);
+            self.change_view(ViewMode::ViewTasks);
         }
         KeyAction::None
     }
@@ -809,26 +803,24 @@ impl App {
         use KeyCode::*;
         match key.code {
             Char('e') => {
-                *input = input
-                    .clone()
-                    .with_value(Task::get_current(self).note.clone());
+                *input = Input::default().with_value(Task::get_current(self).note.clone());
 
-                App::change_view(self, ViewMode::EditTaskNote);
+                self.change_view(ViewMode::EditTaskNote);
             }
             Char('g') => {
                 // Prefill the current estimate; an empty field
                 // is less friction than a "0" to delete first
                 let current = Task::get_current(self).estimated_hours;
-                *input = input.clone().with_value(if current > 0 {
+                *input = Input::default().with_value(if current > 0 {
                     current.to_string()
                 } else {
                     String::new()
                 });
 
-                App::change_view(self, ViewMode::SetTaskEstimate);
+                self.change_view(ViewMode::SetTaskEstimate);
             }
             _ => {
-                App::change_view(self, ViewMode::ViewTasks);
+                self.change_view(ViewMode::ViewTasks);
             }
         }
         KeyAction::None
@@ -846,12 +838,12 @@ impl App {
                 Task::update_note(self, items, input.value());
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewTaskDetails);
+                self.change_view(ViewMode::ViewTaskDetails);
             }
             Esc => {
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewTaskDetails);
+                self.change_view(ViewMode::ViewTaskDetails);
             }
             _ => {
                 input.handle_event(&Event::Key(key));
@@ -875,18 +867,18 @@ impl App {
                     Task::update_estimate(self, items, hours);
                     input.reset();
 
-                    App::change_view(self, ViewMode::ViewTaskDetails);
+                    self.change_view(ViewMode::ViewTaskDetails);
                 } else if raw.is_empty() {
                     input.reset();
 
-                    App::change_view(self, ViewMode::ViewTaskDetails);
+                    self.change_view(ViewMode::ViewTaskDetails);
                 }
                 // Invalid non-empty input: stay in the modal
             }
             Esc => {
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewTaskDetails);
+                self.change_view(ViewMode::ViewTaskDetails);
             }
             // Only digits make sense here
             Char(c) if !c.is_ascii_digit() => {}
@@ -941,7 +933,7 @@ impl App {
 
                     self.timer = Some(TimerState::new_countdown(secs));
 
-                    App::change_view(self, ViewMode::TimerTask);
+                    self.change_view(ViewMode::TimerTask);
                 } else if raw.is_empty() {
                     input.reset();
 
@@ -973,12 +965,12 @@ impl App {
         match key.code {
             Char('h') => {
                 self.previous_view_mode = ViewMode::ViewNotes;
-                App::change_view(self, ViewMode::ViewHelp);
+                self.change_view(ViewMode::ViewHelp);
             }
             Esc | Left => {
                 Project::load_items(self, items);
 
-                App::change_view(self, ViewMode::ViewProjects);
+                self.change_view(ViewMode::ViewProjects);
             }
             Enter | Right | Char('l') | Char('v') => {
                 if items.is_empty() {
@@ -987,30 +979,28 @@ impl App {
 
                 self.note_scroll = 0;
 
-                App::change_view(self, ViewMode::ViewNote);
+                self.change_view(ViewMode::ViewNote);
             }
             Char('n') => {
                 input.reset();
 
-                App::change_view(self, ViewMode::AddNote);
+                self.change_view(ViewMode::AddNote);
             }
             Char('r') => {
                 if items.is_empty() {
                     return KeyAction::Skip;
                 }
 
-                *input = input
-                    .clone()
-                    .with_value(Note::get_current(self).title.clone());
+                *input = Input::default().with_value(Note::get_current(self).title.clone());
 
-                App::change_view(self, ViewMode::RenameNote);
+                self.change_view(ViewMode::RenameNote);
             }
             Char('d') => {
                 if items.is_empty() {
                     return KeyAction::Skip;
                 }
 
-                App::change_view(self, ViewMode::DeleteNote);
+                self.change_view(ViewMode::DeleteNote);
             }
             Down | Tab | Char('j') => {
                 self.next(items);
@@ -1043,12 +1033,12 @@ impl App {
                         .select(Some(self.notes.len().saturating_sub(1)));
                 }
 
-                App::change_view(self, ViewMode::ViewNotes);
+                self.change_view(ViewMode::ViewNotes);
             }
             Esc => {
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewNotes);
+                self.change_view(ViewMode::ViewNotes);
             }
             _ => {
                 input.handle_event(&Event::Key(key));
@@ -1069,12 +1059,12 @@ impl App {
                 Note::rename(self, items, input.value());
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewNotes);
+                self.change_view(ViewMode::ViewNotes);
             }
             Esc => {
                 input.reset();
 
-                App::change_view(self, ViewMode::ViewNotes);
+                self.change_view(ViewMode::ViewNotes);
             }
             _ => {
                 input.handle_event(&Event::Key(key));
@@ -1092,7 +1082,7 @@ impl App {
                 Note::delete(self, items);
             }
             self.delete_confirm_index.select(Some(0));
-            App::change_view(self, ViewMode::ViewNotes);
+            self.change_view(ViewMode::ViewNotes);
         }
         KeyAction::None
     }
@@ -1104,7 +1094,7 @@ impl App {
         match key.code {
             Char('h') => {
                 self.previous_view_mode = ViewMode::ViewNote;
-                App::change_view(self, ViewMode::ViewHelp);
+                self.change_view(ViewMode::ViewHelp);
             }
             Char('e') => {
                 let body = Note::get_current(self).body.clone();
@@ -1117,7 +1107,7 @@ impl App {
                 textarea.set_block(Block::bordered().title(" Edit Note — Esc: save & back "));
                 self.note_textarea = Some(textarea);
 
-                App::change_view(self, ViewMode::EditNote);
+                self.change_view(ViewMode::EditNote);
             }
             Down | Char('j') => {
                 self.note_scroll = self.note_scroll.saturating_add(1);
@@ -1143,7 +1133,7 @@ impl App {
                 // list so the snippet is up to date
                 Note::load_items(self, items);
 
-                App::change_view(self, ViewMode::ViewNotes);
+                self.change_view(ViewMode::ViewNotes);
             }
             Char('q') => {
                 return KeyAction::Quit;
@@ -1165,7 +1155,7 @@ impl App {
                 }
             }
 
-            App::change_view(self, ViewMode::ViewNote);
+            self.change_view(ViewMode::ViewNote);
             return KeyAction::None;
         }
 
@@ -1528,7 +1518,7 @@ impl App {
     /// Return from a modal to whichever list view opened it.
     fn back_to_previous_view(&mut self) {
         let prev = std::mem::replace(&mut self.previous_view_mode, ViewMode::ViewProjects);
-        App::change_view(self, prev);
+        self.change_view(prev);
     }
 
     /// Countdown bookkeeping, run on every event-loop iteration: when the
@@ -1556,13 +1546,13 @@ impl App {
     fn handle_modal_nav(
         &mut self,
         key: KeyCode,
-        items: &Vec<ListItem>,
+        items: &[ListItem],
         return_mode: ViewMode,
     ) -> bool {
         match key {
             KeyCode::Esc => {
                 self.use_state().select(Some(0));
-                App::change_view(self, return_mode);
+                self.change_view(return_mode);
                 true
             }
             KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
@@ -2821,7 +2811,7 @@ mod tests {
             Task::load_items(&mut app, &mut items);
             app.selected_status_task_index.select(Some(1)); // OnGoing
 
-            app.handle_change_status_task(key(KeyCode::Enter), &mut items, &vec![]);
+            app.handle_change_status_task(key(KeyCode::Enter), &mut items, &[]);
 
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
             assert_eq!(Task::get_current(&mut app).status, TASK_STATUS_ON_GOING);
@@ -2852,7 +2842,7 @@ mod tests {
             Task::load_items(&mut app, &mut items);
             app.selected_priority_task_index.select(Some(2)); // priority 3
 
-            app.handle_change_priority_task(key(KeyCode::Enter), &mut items, &vec![]);
+            app.handle_change_priority_task(key(KeyCode::Enter), &mut items, &[]);
 
             assert_eq!(app.view_mode, ViewMode::ViewTasks);
             assert_eq!(Task::get_current(&mut app).priority, 3);
