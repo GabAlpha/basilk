@@ -99,16 +99,33 @@ impl Task {
             .clone()
             .title;
 
+        // Hand-edited JSON can pair a Done status with a priority; the
+        // sorting invariant (done tasks sort last) and the board rely on
+        // Done implying no priority, so normalize it on every load.
+        for task in tasks.iter_mut() {
+            if task.status == TASK_STATUS_DONE {
+                task.priority = TASK_PRIORITY_NONE;
+            }
+        }
+
         // Sort by status first, then by priority: `sort_by_key` is stable, so
         // the last sort wins as the primary key and the final order is
         // priority-major (status is the tie-breaker within each priority).
+        // Unknown statuses/priorities (hand-edited JSON) map past the end of
+        // the known values so they sort last instead of first (None < Some).
         tasks.sort_by_key(|t| {
             TASK_STATUSES_SORT_ORDER
                 .into_iter()
                 .position(|o| o == t.status)
+                .unwrap_or(TASK_STATUSES_SORT_ORDER.len())
         });
 
-        tasks.sort_by_key(|t| TASK_PRIORITIES.into_iter().position(|o| o == t.priority));
+        tasks.sort_by_key(|t| {
+            TASK_PRIORITIES
+                .into_iter()
+                .position(|o| o == t.priority)
+                .unwrap_or(TASK_PRIORITIES.len())
+        });
 
         let new_index = tasks
             .iter()
@@ -651,6 +668,43 @@ mod tests {
         Task::load_items(&mut app, &mut items);
 
         assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn load_items_sorts_unknown_statuses_and_priorities_last() {
+        let mut app = app_with_tasks(vec![
+            make_task("unknown-status", "Weird", TASK_PRIORITY_NONE),
+            make_task("unknown-priority", TASK_STATUS_UP_NEXT, 9),
+            make_task("done", TASK_STATUS_DONE, TASK_PRIORITY_NONE),
+            make_task("normal", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE),
+        ]);
+        let mut items = vec![];
+        app.hide_done_tasks = false;
+
+        Task::load_items(&mut app, &mut items);
+
+        let titles: Vec<&str> = app.projects[0]
+            .tasks
+            .iter()
+            .map(|t| t.title.as_str())
+            .collect();
+        // Priority-major: the known NONE group comes first (status as the
+        // tie-breaker), then the unknown status, then the unknown priority.
+        assert_eq!(
+            titles,
+            vec!["normal", "done", "unknown-status", "unknown-priority"]
+        );
+    }
+
+    #[test]
+    fn load_items_normalizes_done_priorities_from_hand_edited_json() {
+        let mut app = app_with_tasks(vec![make_task("done", TASK_STATUS_DONE, 1)]);
+        let mut items = vec![];
+        app.hide_done_tasks = false;
+
+        Task::load_items(&mut app, &mut items);
+
+        assert_eq!(app.projects[0].tasks[0].priority, TASK_PRIORITY_NONE);
     }
 
     #[test]

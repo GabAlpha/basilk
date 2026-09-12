@@ -1422,6 +1422,8 @@ impl App {
         let Some(task) = project.tasks.get(selected) else {
             return;
         };
+        // A task with an unknown status (hand-edited JSON) belongs to no
+        // lane; keep the current focus instead of deriving a stale one.
         let Some(lane) = TASK_STATUSES.into_iter().position(|s| s == task.status) else {
             return;
         };
@@ -3932,6 +3934,18 @@ mod tests {
             app.board_sync(); // must not panic
 
             assert_eq!(app.board_lane, 0);
+        }
+
+        #[test]
+        fn board_sync_with_an_unknown_status_keeps_the_current_lane() {
+            let mut app = tasks_app();
+            app.selected_task_index.select(Some(0));
+            app.projects[0].tasks[0].status = "Bogus".to_string();
+            app.board_lane = 2;
+
+            app.board_sync(); // must not panic
+
+            assert_eq!(app.board_lane, 2);
         }
 
         #[test]
