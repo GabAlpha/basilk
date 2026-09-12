@@ -8,6 +8,7 @@ use ratatui::{
 use tui_input::Input;
 
 use crate::{
+    app::{App, ViewMode},
     markdown::render_markdown,
     note::Note,
     project::Project,
@@ -15,7 +16,6 @@ use crate::{
     timer::TimerKind,
     ui::Ui,
     util::Util,
-    App, ViewMode,
 };
 
 pub struct View {}

@@ -6,9 +6,9 @@ use ratatui::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    app::App,
     json::Json,
     task::{Task, TASK_STATUS_DONE},
-    App,
 };
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]

@@ -6,7 +6,7 @@ use ratatui::{
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{json::Json, util::Util, App};
+use crate::{app::App, json::Json, util::Util};
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub struct Task {

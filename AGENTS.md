@@ -15,7 +15,8 @@ Basilk is a TUI-based kanban task manager written in Rust using `ratatui`.
 
 ## Project Structure
 
-- `src/main.rs`: Entry point, terminal initialization, main event loop, and app state management. The `App` struct and all `handle_*` key handlers live here (there is no separate `app.rs`).
+- `src/main.rs`: Entry point, terminal initialization/restore (including the panic hook), CLI dispatch, and `CrosstermSource` (the real-terminal `KeySource`). Everything else lives in `app.rs`.
+- `src/app.rs`: The `App` struct, `ViewMode`, `KeyAction`, the `KeySource` trait, all `handle_*` key handlers, board logic, timer tick/settle, `App::render`, and the `run_with_source` event loop. Its tests live in `src/app/tests.rs` (handlers, board, event loop, timer behaviour, rendering) and `src/app/perf_tests.rs` (opt-in benchmarks).
 - `src/cli.rs`: Simple CLI argument handling (`--version` prints the version, `--help`/`-h` prints the `USAGE` text; both exit without starting the TUI).
 - `src/json.rs`: Data persistence layer (JSON format).
 - `src/markdown.rs`: Markdown → ratatui `Text` renderer (`pulldown-cmark` event stream + style stack) used by the note preview.
@@ -28,14 +29,15 @@ Basilk is a TUI-based kanban task manager written in Rust using `ratatui`.
 - `src/view.rs`: Higher-level UI rendering logic (rendering specific views/modals).
 - `src/util.rs`: Miscellaneous utility functions.
 - `src/property_tests.rs`: `#[cfg(test)]`-only module with proptest property/fuzz tests.
+- `src/test_utils.rs`: `#[cfg(test)]`-only shared fixtures (`make_app`, `make_task`, `setup_temp_config`, `ENV_LOCK`).
 
 ## Code Patterns
 
 ### App State Management
-The `App` struct in `main.rs` manages the application state, including selected indices for projects and tasks, the current `ViewMode`, and loaded data.
+The `App` struct in `src/app.rs` manages the application state, including selected indices for projects and tasks, the current `ViewMode`, and loaded data.
 
 ### View Modes
-`ViewMode` enum in `main.rs` defines the different screens and states (e.g., `ViewProjects`, `AddTask`, `ViewTasks`).
+`ViewMode` enum in `src/app.rs` defines the different screens and states (e.g., `ViewProjects`, `AddTask`, `ViewTasks`).
 
 ### Data Persistence
 - Data is stored in `basilk_data.json` (a versioned wrapper around the project list, plus a global `notes` list) in the user's config directory; older releases used per-version files (e.g., `911fc.json`) that are migrated on startup.
@@ -45,7 +47,7 @@ The `App` struct in `main.rs` manages the application state, including selected 
 
 ### TUI Logic
 - Uses `ratatui` with `crossterm` backend.
-- `App::render` in `main.rs` delegates rendering to `View` methods in `view.rs`.
+- `App::render` in `src/app.rs` delegates rendering to `View` methods in `view.rs`.
 - Modals are created using `Ui` helper methods in `ui.rs`.
 
 ## Conventions
@@ -56,19 +58,19 @@ The `App` struct in `main.rs` manages the application state, including selected 
 
 ## Gotchas
 
-- **Input Handling**: `tui-input` is used for text fields. Note that the event loop in `main.rs` filters for `KeyEventKind::Press` to avoid double-processing on Windows.
+- **Input Handling**: `tui-input` is used for text fields. Note that the event loop (`App::run_with_source` in `src/app.rs`) filters for `KeyEventKind::Press` to avoid double-processing on Windows.
 - **Panic Safety**: `init_terminal` installs a panic hook that calls `restore_terminal()` before delegating to the default hook, so a panic never strands the terminal in raw mode / alternate screen. Keep this hook in place when touching terminal setup.
-- **Event Loop**: The main loop uses `event::poll(250ms)` instead of a blocking read so the task timer (`App.timer`) can tick and redraw every second; `App::tick_timer` runs after each iteration.
+- **Event Loop**: `CrosstermSource` in `src/main.rs` uses `event::poll(250ms)` instead of a blocking read so the task timer (`App.timer`) can tick and redraw every second; `App::tick_timer` runs after each iteration of `App::run_with_source` in `src/app.rs`.
 - **Timers**: `s` in the task view starts a stopwatch bound to the selected task; `c` in either view starts a global pomodoro countdown (`src/timer.rs`, binding is `Option<TimerTaskBinding>`). A stopwatch persists its seconds on settle (`App::settle_timer` → `Task::add_time_spent` into `time_spent_secs`): on stop or on quit; a pomodoro never persists — at zero it rings the terminal bell once and stays visible in a finished state (modal shows big block digits and "time's up!") until the user dismisses it with any key. Timers keep running across view switches; deleting the bound task drops the timer, deleting a project drops or re-indexes it. Timer modals return to the view they were opened from via `previous_view_mode`.
 - **Time Estimate**: Each task has an `estimated_hours` field (0 = no estimate, editable with `g` in the task details view); the details view and timer modal show the percentage of the estimate already spent (both computed via `Task::estimate_progress`, so the two cannot drift), and the task list renders a `[x%]` suffix. Progress math lives in `Task::estimate_progress` (saturating arithmetic — arbitrary JSON values must not overflow). Timers are bound to a task by `(project_index, task_title)`; renaming a bound task updates the timer, deleting it drops the timer. Task titles are unique within a project (the title is the task's stable identity): `Task::create` and `Task::rename` reject duplicates and return `false`, and the add/rename handlers keep the input view open on a rejection so nothing is silently dropped.
 - **Data Loading**: `Project::reload` and `Task::reload` read the entire JSON file from disk. Changes are written back to disk immediately after most operations (create, rename, delete, change status/priority).
 - **Sorting**: Tasks are sorted during `Task::load_items`. `sort_by_key` is stable and the priority sort runs last, so the final order is **priority-major** with status as the tie-breaker; done tasks (priority reset to NONE) end up last. Unknown statuses/priorities (hand-edited JSON) map past the end of the known sort keys, so they sort last instead of first. `load_items` also normalizes `status == Done ⇒ priority = NONE` on every load, restoring the invariant that hand-edited JSON can break (in-app transitions enforce it in `Task::change_status`).
 - **Board View**: `b` in the task view toggles a kanban board (three lanes: Up Next / On Going / Done) rendered by `View::show_board` in `view.rs`. It is a display mode of `ViewMode::ViewTasks`, not a separate `ViewMode`, so all task keybindings work unchanged. State lives in `App.board_view`, `App.board_lane`, and `App.board_lane_states` (per-lane `ListState`); `selected_task_index` (full sorted-list index) remains the selection source of truth — lane navigation just translates (lane, row) into it via `Task::lane_indices`, and `App::board_sync` (called at the end of `Task::load_items` when the board is active, plus explicitly after `DeleteTask`'s `select_previous` via `App::delete_current_task`) re-derives the lane/row after any mutation so the focus follows a task that changed status. While the board is active, `Task::load_items` skips the `hide_done_tasks` filter (the board always shows the Done lane) and `t` is a no-op; `←`/`→` switch lanes (`←` no longer goes back to projects), `Esc` still does. Task lines are built by the shared `Task::repr_spans` helper so the list and board renderings cannot drift.
 - **Notes**: `m` in the project view opens the global notes list (`ViewMode::ViewNotes`); notes live in `App.notes` (model in `src/note.rs`) and are stored in the same `basilk_data.json` wrapper (`#[serde(default)]`, so pre-notes files load unchanged; the `e5a1c` migration only bumps the version). `Enter`/`v` opens `ViewNote`, a full-page Markdown preview (`View::show_note` → `markdown::render_markdown`) scrolled via `App.note_scroll`, which is clamped at render time against an estimated wrapped line count (`G` just sets `u16::MAX`). `e` opens `EditNote`, a full-page `tui-textarea` editor stored in `App.note_textarea` (created on entry from the body lines); every key except `Esc` is forwarded to the textarea, and `Esc` saves (`Note::update_body`) and returns to the preview. `ViewNote`/`EditNote` bypass `View::show_items` in `App::render` and take the whole main area. `Note::create` and `Note::rename` reject empty titles (silent no-op, matching the project/task style); `rename` and `update_body` both stamp `updated_at`.
-- **Testing**: Tests share fixtures from `test_utils` in `main.rs`. Any test touching the disk layer must hold `ENV_LOCK` and use `setup_temp_config()` (sets `BASILK_CONFIG_DIR`).
-  - **Event loop**: `App::run_with_source` drives the whole draw/dispatch/tick loop against an injected `KeySource`; tests feed it a queue of synthetic `KeyEvent`s (see `tests::event_loop`). `CrosstermSource` (the real terminal poll/read) is the one `KeySource` that tests cannot drive in-process.
-  - **Rendering**: `App::render` (and the `View::show_*` functions) are exercised with `ratatui::TestBackend` across every `ViewMode`, including the timer/help/details/delete modals and the board view; `tests::render` asserts on the drawn buffer content (`CompletedFrame::buffer`).
-  - **Key handlers**: every `App::handle_*` method has direct unit tests (`tests::handlers`). Handlers change views themselves via `self.change_view(...)`; tests must set `app.view_mode` before calling a handler that depends on `use_state()` (navigation, modal lists), because `use_state()` picks the `ListState` from the current `view_mode`.
+- **Testing**: Tests share fixtures from `src/test_utils.rs`. Any test touching the disk layer must hold `ENV_LOCK` and use `setup_temp_config()` (sets `BASILK_CONFIG_DIR`).
+  - **Event loop**: `App::run_with_source` drives the whole draw/dispatch/tick loop against an injected `KeySource`; tests feed it a queue of synthetic `KeyEvent`s (see `app::tests::event_loop` in `src/app/tests.rs`). `CrosstermSource` (the real terminal poll/read, in `src/main.rs`) is the one `KeySource` that tests cannot drive in-process.
+  - **Rendering**: `App::render` (and the `View::show_*` functions) are exercised with `ratatui::TestBackend` across every `ViewMode`, including the timer/help/details/delete modals and the board view; `app::tests::render` asserts on the drawn buffer content (`CompletedFrame::buffer`).
+  - **Key handlers**: every `App::handle_*` method has direct unit tests (`app::tests::handlers`). Handlers change views themselves via `self.change_view(...)`; tests must set `app.view_mode` before calling a handler that depends on `use_state()` (navigation, modal lists), because `use_state()` picks the `ListState` from the current `view_mode`.
   - **CLI**: `Cli::parse` is pure and unit-tested; the `--version` / `--help` print/exit lives in `main` (uncovered glue) and is verified end-to-end by `tests/cli.rs`, which spawns the real binary via `CARGO_BIN_EXE_basilk`.
 - **Migrations**: If you change the data schema (e.g., in `Project` or `Task` structs), you **must** add a new migration in `migration.rs` and update `JSON_VERSIONS`.
 

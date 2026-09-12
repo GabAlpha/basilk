@@ -6,7 +6,7 @@ use ratatui::{
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{json::Json, App};
+use crate::{app::App, json::Json};
 
 /// A global, project-independent note. `body` holds Markdown source that
 /// the preview view renders via `markdown::render_markdown`.
