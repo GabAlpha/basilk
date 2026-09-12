@@ -1608,7 +1608,7 @@ pub(crate) mod test_utils {
     use tempfile::TempDir;
 
     /// Serializes tests that mutate the process-wide `BASILK_CONFIG_DIR`
-    /// env var and the JSON `VERSION` state.
+    /// env var.
     pub(crate) static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     /// Points the JSON storage at a fresh temporary directory.

@@ -1,9 +1,4 @@
-use std::{
-    error::Error,
-    fs, io,
-    path::PathBuf,
-    sync::{Mutex, MutexGuard},
-};
+use std::{error::Error, fs, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{from_str, to_string};
@@ -18,7 +13,6 @@ pub struct Json;
 
 static DIR_CONFIG_NAME: &str = env!("CARGO_PKG_NAME");
 static DATA_FILE_NAME: &str = "basilk_data.json";
-static VERSION: Mutex<String> = Mutex::new(String::new());
 
 #[derive(Serialize, Deserialize)]
 struct DataWrapper {
@@ -66,46 +60,30 @@ impl Json {
         path
     }
 
+    /// Bring the data file up to date: migrate the current file in place,
+    /// or bootstrap it from the legacy versioned files.
     pub fn check() -> Result<bool, Box<dyn Error>> {
         fs::create_dir_all(Json::get_dir_path())?;
-        Json::check_data()
-    }
-
-    /// Decide how to bring the data file up to date: migrate the current
-    /// file in place, or bootstrap it from the legacy versioned files.
-    fn check_data() -> Result<bool, Box<dyn Error>> {
-        let version_state = VERSION.lock().unwrap();
         let data_path = Json::get_data_path();
 
         if data_path.is_file() {
-            Json::check_data_file(version_state, &data_path)
+            Json::check_data_file(&data_path)
         } else {
-            Json::check_legacy_files(version_state, &data_path)
+            Json::check_legacy_files(&data_path)
         }
     }
 
     /// The current data file exists. An empty file is reset to the latest
-    /// version; otherwise the stored version is recorded and any pending
-    /// migrations are applied one by one.
-    fn check_data_file(
-        mut version_state: MutexGuard<String>,
-        data_path: &PathBuf,
-    ) -> Result<bool, Box<dyn Error>> {
+    /// version; otherwise any pending migrations are applied one by one.
+    fn check_data_file(data_path: &PathBuf) -> Result<bool, Box<dyn Error>> {
         let json_raw = fs::read_to_string(data_path)?;
 
         if json_raw.trim().is_empty() {
-            let last_json_version = JSON_VERSIONS.last().unwrap();
-            version_state.clear();
-            version_state.push_str(last_json_version);
-            drop(version_state);
-            Json::write_internal(data_path, last_json_version, &[], &[])?;
+            Json::write_internal(data_path, JSON_VERSIONS.last().unwrap(), &[], &[])?;
             return Ok(false);
         }
 
         let wrapper: DataWrapper = from_str(&json_raw)?;
-        version_state.clear();
-        version_state.push_str(&wrapper.version);
-
         let migrations = Migration::get_migrations(&wrapper.version, wrapper.data);
 
         if migrations.is_empty() {
@@ -113,8 +91,6 @@ impl Json {
         }
 
         for (version, migration_data) in migrations {
-            version_state.clear();
-            version_state.push_str(version);
             Json::write_internal(data_path, version, &migration_data, &wrapper.notes)?;
         }
 
@@ -126,20 +102,13 @@ impl Json {
     /// After a legacy migration the whole check re-runs to verify the new
     /// file and apply any further migrations on top; the legacy file is
     /// removed only once that verification passed.
-    fn check_legacy_files(
-        mut version_state: MutexGuard<String>,
-        data_path: &PathBuf,
-    ) -> Result<bool, Box<dyn Error>> {
+    fn check_legacy_files(data_path: &PathBuf) -> Result<bool, Box<dyn Error>> {
         let old_version = JSON_VERSIONS
             .into_iter()
             .find(|version| Json::get_json_path(version.to_string()).is_file());
 
         let Some(old_version) = old_version else {
-            let last_json_version = JSON_VERSIONS.last().unwrap();
-            version_state.clear();
-            version_state.push_str(last_json_version);
-            drop(version_state);
-            Json::write_internal(data_path, last_json_version, &[], &[])?;
+            Json::write_internal(data_path, JSON_VERSIONS.last().unwrap(), &[], &[])?;
             return Ok(false);
         };
 
@@ -147,13 +116,10 @@ impl Json {
         let json_raw = fs::read_to_string(&old_path)?;
         let data = from_str::<Vec<Project>>(&json_raw)?;
 
-        version_state.clear();
-        version_state.push_str(old_version);
         Json::write_internal(data_path, old_version, &data, &[])?;
 
         // Verify the rewritten file (and apply further migrations) before
         // removing the legacy copy.
-        drop(version_state);
         let migrated = Json::check()?;
 
         // Best-effort cleanup; a leftover legacy file is harmless.
@@ -175,23 +141,21 @@ impl Json {
     }
 
     pub fn read() -> Result<Vec<Project>, Box<dyn Error>> {
-        let Some(wrapper) = Json::read_wrapper()? else {
-            return Ok(vec![]);
-        };
-
-        let mut version_state = VERSION.lock().unwrap();
-        version_state.clear();
-        version_state.push_str(&wrapper.version);
-
-        Ok(wrapper.data)
+        Ok(Json::read_wrapper()?.map(|w| w.data).unwrap_or_default())
     }
 
     /// Write the project list, keeping the notes already on disk. Fails
     /// without writing when the on-disk data cannot be parsed.
     pub fn write(projects: &[Project]) -> Result<(), Box<dyn Error>> {
-        let version = VERSION.lock().unwrap().to_string();
         let path = Json::get_data_path();
-        let notes = Json::read_wrapper()?.map(|w| w.notes).unwrap_or_default();
+        let wrapper = Json::read_wrapper()?;
+        // A missing file is seeded at the latest version; an existing one
+        // keeps its version even when newer than this binary knows about.
+        let version = wrapper
+            .as_ref()
+            .map(|w| w.version.clone())
+            .unwrap_or_else(|| JSON_VERSIONS.last().unwrap().to_string());
+        let notes = wrapper.map(|w| w.notes).unwrap_or_default();
 
         Json::write_internal(&path, &version, projects, &notes)
     }
@@ -208,9 +172,15 @@ impl Json {
     /// Write the note list, keeping the projects already on disk. Fails
     /// without writing when the on-disk data cannot be parsed.
     pub fn write_notes(notes: &[Note]) -> Result<(), Box<dyn Error>> {
-        let version = VERSION.lock().unwrap().to_string();
         let path = Json::get_data_path();
-        let projects = Json::read_wrapper()?.map(|w| w.data).unwrap_or_default();
+        let wrapper = Json::read_wrapper()?;
+        // A missing file is seeded at the latest version; an existing one
+        // keeps its version even when newer than this binary knows about.
+        let version = wrapper
+            .as_ref()
+            .map(|w| w.version.clone())
+            .unwrap_or_else(|| JSON_VERSIONS.last().unwrap().to_string());
+        let projects = wrapper.map(|w| w.data).unwrap_or_default();
 
         Json::write_internal(&path, &version, &projects, notes)
     }
@@ -457,5 +427,51 @@ mod tests {
         std::env::set_var("BASILK_CONFIG_DIR", dir.path());
 
         assert_eq!(Json::read_notes(), vec![]);
+    }
+
+    #[test]
+    fn writes_seed_a_missing_file_at_the_latest_version() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+        let last_version = *JSON_VERSIONS.last().unwrap();
+
+        Json::write(&[]).unwrap();
+        let wrapper: DataWrapper =
+            from_str(&fs::read_to_string(Json::get_data_path()).unwrap()).unwrap();
+        assert_eq!(wrapper.version, last_version);
+
+        fs::remove_file(Json::get_data_path()).unwrap();
+        Json::write_notes(&[]).unwrap();
+        let wrapper: DataWrapper =
+            from_str(&fs::read_to_string(Json::get_data_path()).unwrap()).unwrap();
+        assert_eq!(wrapper.version, last_version);
+    }
+
+    #[test]
+    fn write_preserves_an_unknown_newer_version() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+        Json::check().unwrap();
+
+        // Simulate a file written by a newer binary: the version must not
+        // be downgraded by a write.
+        fs::write(
+            Json::get_data_path(),
+            to_string(&DataWrapper {
+                version: "zzz99".to_string(),
+                data: vec![],
+                notes: vec![],
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        Json::write(&[]).unwrap();
+
+        let wrapper: DataWrapper =
+            from_str(&fs::read_to_string(Json::get_data_path()).unwrap()).unwrap();
+        assert_eq!(wrapper.version, "zzz99");
     }
 }
