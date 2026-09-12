@@ -84,20 +84,9 @@ impl Task {
         let tasks = &mut app.projects[app.selected_project_index.selected().unwrap()].tasks;
 
         let last_task_title_selected = tasks
-            .clone()
             .get(app.selected_task_index.selected().unwrap_or(0))
-            .unwrap_or(&Task {
-                title: "".to_string(),
-                status: "".to_string(),
-                priority: TASK_PRIORITY_NONE,
-                created_at: None,
-                completed_at: None,
-                note: "".to_string(),
-                time_spent_secs: 0,
-                estimated_hours: 0,
-            })
-            .clone()
-            .title;
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
 
         // Hand-edited JSON can pair a Done status with a priority; the
         // sorting invariant (done tasks sort last) and the board rely on
