@@ -225,7 +225,7 @@ impl Task {
                 estimated_hours: 0,
             });
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Task::load_items(app, items)
     }
 
@@ -234,7 +234,7 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
         .title = value.to_string();
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Task::load_items(app, items)
     }
 
@@ -243,7 +243,7 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
         .note = value.to_string();
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Task::load_items(app, items)
     }
 
@@ -252,7 +252,7 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
         .estimated_hours = hours;
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Task::load_items(app, items)
     }
 
@@ -272,7 +272,7 @@ impl Task {
             task.completed_at = None;
         }
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Task::load_items(app, items)
     }
 
@@ -281,7 +281,7 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
         .priority = value;
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Task::load_items(app, items)
     }
 
@@ -315,7 +315,7 @@ impl Task {
 
         task.time_spent_secs += secs;
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
     }
 
     pub fn delete(app: &mut App, items: &mut Vec<ListItem>) {
@@ -323,7 +323,7 @@ impl Task {
             .tasks
             .remove(app.selected_task_index.selected().unwrap());
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Task::load_items(app, items)
     }
 }
@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(task.priority, TASK_PRIORITY_NONE);
         assert!(task.created_at.is_some());
         assert_eq!(items.len(), 1);
-        assert_eq!(Json::read(), app.projects);
+        assert_eq!(Json::read().unwrap(), app.projects);
     }
 
     #[test]
@@ -470,7 +470,7 @@ mod tests {
         Task::add_time_spent(&mut app, 0, "t", 30);
 
         assert_eq!(app.projects[0].tasks[0].time_spent_secs, 150);
-        assert_eq!(Json::read()[0].tasks[0].time_spent_secs, 150);
+        assert_eq!(Json::read().unwrap()[0].tasks[0].time_spent_secs, 150);
     }
 
     #[test]
@@ -504,7 +504,7 @@ mod tests {
         Task::update_estimate(&mut app, &mut items, 500);
 
         assert_eq!(app.projects[0].tasks[0].estimated_hours, 500);
-        assert_eq!(Json::read()[0].tasks[0].estimated_hours, 500);
+        assert_eq!(Json::read().unwrap()[0].tasks[0].estimated_hours, 500);
     }
 
     #[test]

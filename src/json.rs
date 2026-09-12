@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    fs,
+    fs, io,
     path::PathBuf,
     sync::{Mutex, MutexGuard},
 };
@@ -41,7 +41,7 @@ impl Json {
         path
     }
 
-    fn get_data_path() -> PathBuf {
+    pub(crate) fn get_data_path() -> PathBuf {
         let mut path = PathBuf::new();
         path.push(Json::get_dir_path().as_path());
         path.push(DATA_FILE_NAME);
@@ -88,8 +88,9 @@ impl Json {
             let last_json_version = JSON_VERSIONS.last().unwrap();
             version_state.clear();
             version_state.push_str(last_json_version);
+            let version = version_state.to_string();
             drop(version_state);
-            Json::write(vec![]);
+            Json::write_internal(data_path, version, vec![], vec![])?;
             return Ok(false);
         }
 
@@ -134,8 +135,9 @@ impl Json {
             let last_json_version = JSON_VERSIONS.last().unwrap();
             version_state.clear();
             version_state.push_str(last_json_version);
+            let version = version_state.to_string();
             drop(version_state);
-            Json::write(vec![]);
+            Json::write_internal(data_path, version, vec![], vec![])?;
             return Ok(false);
         };
 
@@ -158,41 +160,57 @@ impl Json {
         Ok(migrated)
     }
 
-    pub fn read() -> Vec<Project> {
+    /// Strict read of the on-disk wrapper: a missing file yields `None`,
+    /// while an unreadable or unparseable file is an error, so the write
+    /// paths never clobber corrupt data with an empty counterpart.
+    fn read_wrapper() -> Result<Option<DataWrapper>, Box<dyn Error>> {
         let path = Json::get_data_path();
-        let json = fs::read_to_string(path).unwrap();
-        let wrapper: DataWrapper = from_str(&json).unwrap();
+        match fs::read_to_string(&path) {
+            Ok(json) => Ok(Some(from_str(&json)?)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Box::new(e)),
+        }
+    }
+
+    pub fn read() -> Result<Vec<Project>, Box<dyn Error>> {
+        let Some(wrapper) = Json::read_wrapper()? else {
+            return Ok(vec![]);
+        };
 
         let mut version_state = VERSION.lock().unwrap();
         version_state.clear();
         version_state.push_str(&wrapper.version);
 
-        wrapper.data
+        Ok(wrapper.data)
     }
 
-    /// Write the project list, keeping the notes already on disk.
-    pub fn write(projects: Vec<Project>) {
+    /// Write the project list, keeping the notes already on disk. Fails
+    /// without writing when the on-disk data cannot be parsed.
+    pub fn write(projects: Vec<Project>) -> Result<(), Box<dyn Error>> {
         let version = VERSION.lock().unwrap().to_string();
         let path = Json::get_data_path();
+        let notes = Json::read_wrapper()?.map(|w| w.notes).unwrap_or_default();
 
-        Json::write_internal(&path, version, projects, Json::read_notes()).unwrap();
+        Json::write_internal(&path, version, projects, notes)
     }
 
+    /// Lenient startup read: a missing or unparseable file yields no notes.
     pub fn read_notes() -> Vec<Note> {
-        let path = Json::get_data_path();
-        fs::read_to_string(path)
+        Json::read_wrapper()
             .ok()
-            .and_then(|json| from_str::<DataWrapper>(&json).ok())
+            .flatten()
             .map(|wrapper| wrapper.notes)
             .unwrap_or_default()
     }
 
-    /// Write the note list, keeping the projects already on disk.
-    pub fn write_notes(notes: Vec<Note>) {
+    /// Write the note list, keeping the projects already on disk. Fails
+    /// without writing when the on-disk data cannot be parsed.
+    pub fn write_notes(notes: Vec<Note>) -> Result<(), Box<dyn Error>> {
         let version = VERSION.lock().unwrap().to_string();
         let path = Json::get_data_path();
+        let projects = Json::read_wrapper()?.map(|w| w.data).unwrap_or_default();
 
-        Json::write_internal(&path, version, Json::read(), notes).unwrap();
+        Json::write_internal(&path, version, projects, notes)
     }
 
     fn write_internal(
@@ -240,7 +258,7 @@ mod tests {
         let migrated = Json::check().unwrap();
         assert!(!migrated);
         assert!(Json::get_data_path().is_file());
-        assert_eq!(Json::read(), vec![]);
+        assert_eq!(Json::read().unwrap(), vec![]);
     }
 
     #[test]
@@ -255,8 +273,8 @@ mod tests {
             tasks: vec![make_task("t", TASK_STATUS_DONE, TASK_PRIORITY_NONE)],
         }];
 
-        Json::write(projects.clone());
-        assert_eq!(Json::read(), projects);
+        Json::write(projects.clone()).unwrap();
+        assert_eq!(Json::read().unwrap(), projects);
     }
 
     #[test]
@@ -269,7 +287,7 @@ mod tests {
         let migrated = Json::check().unwrap();
 
         assert!(!migrated);
-        assert_eq!(Json::read(), vec![]);
+        assert_eq!(Json::read().unwrap(), vec![]);
     }
 
     #[test]
@@ -285,7 +303,7 @@ mod tests {
             created_at: Some(1_700_000_000),
             updated_at: None,
         }];
-        Json::write_notes(notes.clone());
+        Json::write_notes(notes.clone()).unwrap();
         assert_eq!(Json::read_notes(), notes);
 
         // A projects write (the common mutation path) must not drop notes
@@ -293,13 +311,13 @@ mod tests {
             title: "p".to_string(),
             tasks: vec![make_task("t", TASK_STATUS_DONE, TASK_PRIORITY_NONE)],
         }];
-        Json::write(projects.clone());
-        assert_eq!(Json::read(), projects);
+        Json::write(projects.clone()).unwrap();
+        assert_eq!(Json::read().unwrap(), projects);
         assert_eq!(Json::read_notes(), notes);
 
         // ...and a notes write must not drop projects
-        Json::write_notes(vec![]);
-        assert_eq!(Json::read(), projects);
+        Json::write_notes(vec![]).unwrap();
+        assert_eq!(Json::read().unwrap(), projects);
     }
 
     #[test]
@@ -309,7 +327,7 @@ mod tests {
         std::env::set_var("BASILK_CONFIG_DIR", dir.path());
         Json::check().unwrap();
 
-        Json::write(vec![]);
+        Json::write(vec![]).unwrap();
 
         let leftovers: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
@@ -371,7 +389,7 @@ mod tests {
         assert!(migrated);
         assert!(!old_path.is_file(), "old versioned file is removed");
 
-        let projects = Json::read();
+        let projects = Json::read().unwrap();
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[0].title, "legacy");
         // Migrations reset priority to NONE and clear the note
@@ -397,5 +415,45 @@ mod tests {
             old_path.is_file(),
             "legacy file survives a failed migration"
         );
+    }
+
+    #[test]
+    fn read_errors_on_a_corrupt_data_file() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+        Json::check().unwrap();
+
+        fs::write(Json::get_data_path(), "{ not json").unwrap();
+
+        assert!(Json::read().is_err());
+    }
+
+    #[test]
+    fn write_refuses_to_overwrite_a_corrupt_data_file() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+        Json::check().unwrap();
+
+        let corrupt = "{ not json";
+        fs::write(Json::get_data_path(), corrupt).unwrap();
+
+        assert!(Json::write(vec![]).is_err());
+        assert!(Json::write_notes(vec![]).is_err());
+        assert_eq!(
+            fs::read_to_string(Json::get_data_path()).unwrap(),
+            corrupt,
+            "the corrupt file is left untouched"
+        );
+    }
+
+    #[test]
+    fn read_notes_returns_empty_for_a_missing_file() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+
+        assert_eq!(Json::read_notes(), vec![]);
     }
 }

@@ -71,14 +71,14 @@ impl Project {
             tasks: vec![],
         });
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Project::load_items(app, items)
     }
 
     pub fn rename(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
         app.projects[app.selected_project_index.selected().unwrap()].title = value.to_string();
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Project::load_items(app, items)
     }
 
@@ -86,7 +86,7 @@ impl Project {
         app.projects
             .remove(app.selected_project_index.selected().unwrap());
 
-        Json::write(app.projects.clone());
+        Json::write(app.projects.clone()).unwrap();
         Project::load_items(app, items)
     }
 }
@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(app.projects.len(), 1);
         assert_eq!(app.projects[0].title, "todo");
         assert_eq!(items.len(), 1);
-        assert_eq!(Json::read(), app.projects);
+        assert_eq!(Json::read().unwrap(), app.projects);
     }
 
     #[test]
@@ -136,7 +136,7 @@ mod tests {
 
         assert_eq!(app.projects[1].title, "renamed");
         assert_eq!(app.projects[0].title, "alpha");
-        assert_eq!(Json::read()[1].title, "renamed");
+        assert_eq!(Json::read().unwrap()[1].title, "renamed");
     }
 
     #[test]
@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(app.projects.len(), 1);
         assert_eq!(app.projects[0].title, "beta");
         assert_eq!(items.len(), 1);
-        assert_eq!(Json::read(), app.projects);
+        assert_eq!(Json::read().unwrap(), app.projects);
     }
 
     #[test]

@@ -168,11 +168,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Check the version of the json file
     let were_applied_migrations = Json::check()?;
 
+    // Load the data before touching the terminal so a corrupt data file
+    // fails with a clear message instead of panicking in raw mode.
+    let mut app = App::setup().map_err(|e| {
+        format!(
+            "failed to load data from {}: {e}",
+            Json::get_data_path().display()
+        )
+    })?;
+
     // setup terminal
     let terminal = init_terminal()?;
 
     // create app and run it
-    App::setup().run_with_source(terminal, were_applied_migrations, &mut CrosstermSource)?;
+    app.run_with_source(terminal, were_applied_migrations, &mut CrosstermSource)?;
 
     restore_terminal()?;
 
@@ -180,8 +189,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 impl App {
-    fn setup() -> Self {
-        Self {
+    fn setup() -> Result<Self, Box<dyn Error>> {
+        Ok(Self {
             selected_project_index: ListState::default().with_selected(Some(0)),
             selected_task_index: ListState::default().with_selected(Some(0)),
             selected_status_task_index: ListState::default().with_selected(Some(0)),
@@ -189,7 +198,7 @@ impl App {
             delete_confirm_index: ListState::default().with_selected(Some(0)),
             view_mode: ViewMode::default(),
             previous_view_mode: ViewMode::default(),
-            projects: Json::read(),
+            projects: Json::read()?,
             hide_done_tasks: true,
             timer: None,
             board_view: false,
@@ -203,7 +212,7 @@ impl App {
             selected_note_index: ListState::default().with_selected(Some(0)),
             note_scroll: 0,
             note_textarea: None,
-        }
+        })
     }
 
     /// Run the event loop against a `KeySource`. The production entry point
@@ -4372,7 +4381,7 @@ mod tests {
             let _guard = ENV_LOCK.lock().unwrap();
             let _dir = setup_temp_config();
 
-            let app = App::setup();
+            let app = App::setup().unwrap();
 
             assert!(app.projects.is_empty());
             assert!(app.notes.is_empty());
@@ -4381,6 +4390,15 @@ mod tests {
             assert!(app.hide_done_tasks);
             assert!(!app.board_view);
             assert!(app.timer.is_none());
+        }
+
+        #[test]
+        fn setup_errors_on_a_corrupt_data_file() {
+            let _guard = ENV_LOCK.lock().unwrap();
+            let _dir = setup_temp_config();
+            std::fs::write(Json::get_data_path(), "{ not json").unwrap();
+
+            assert!(App::setup().is_err());
         }
     }
 
@@ -4989,10 +5007,10 @@ mod perf_tests {
         let _dir = setup_temp_config();
         let app2 = big_app(2000, 1);
         let t = Instant::now();
-        Json::write(app2.projects.clone());
+        Json::write(app2.projects.clone()).unwrap();
         println!("Json::write @2000 tasks: {:?}", t.elapsed());
         let t = Instant::now();
-        let _p = Json::read();
+        let _p = Json::read().unwrap();
         println!("Json::read @2000 tasks: {:?}", t.elapsed());
     }
 }
