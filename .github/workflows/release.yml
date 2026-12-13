@@ -74,12 +74,11 @@ jobs:
             target: x86_64-unknown-linux-gnu
             bin: basilk
             asset: basilk-x86_64-unknown-linux-gnu
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             bin: basilk
             asset: basilk-aarch64-apple-darwin
-          # Cross-compiled from the ARM runner; the project has no C deps
-          - os: macos-14
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             bin: basilk
             asset: basilk-x86_64-apple-darwin
