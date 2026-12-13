@@ -1,6 +1,5 @@
 use ratatui::{
-    layout::{Alignment, Constraint, Layout, Rect},
-    text::{Line, Text},
+    layout::{Constraint, Layout, Rect},
     widgets::{Block, Borders, Clear, Paragraph, Widget},
     Frame,
 };
@@ -9,30 +8,36 @@ use tui_input::Input;
 pub struct Ui {}
 
 impl Ui {
-    pub fn create_rect_area(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
+    /// Center a popup of `width_pct` percent of the area width and
+    /// `height_rows` absolute rows (not a percentage) inside `r`.
+    pub fn create_rect_area(width_pct: u16, height_rows: u16, r: Rect) -> Rect {
+        let width_pct = width_pct.min(100);
+        let content_height = height_rows.min(r.height.saturating_sub(2));
+        let vertical_margin = (r.height.saturating_sub(content_height)) / 2;
+
         let popup_layout = Layout::vertical([
-            Constraint::Percentage((100 - percent_y) / 2),
-            Constraint::Min(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Length(vertical_margin),
+            Constraint::Length(content_height),
+            Constraint::Min(vertical_margin),
         ])
         .split(r);
 
         Layout::horizontal([
-            Constraint::Percentage((100 - percent_x) / 2),
-            Constraint::Min(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage((100 - width_pct) / 2),
+            Constraint::Min(width_pct),
+            Constraint::Percentage((100 - width_pct) / 2),
         ])
         .split(popup_layout[1])[1]
     }
 
     pub fn create_modal<W: Widget>(
         f: &mut Frame,
-        percent_x: u16,
-        percent_y: u16,
+        width_pct: u16,
+        height_rows: u16,
         area: Rect,
         widget: W,
     ) {
-        let area = Ui::create_rect_area(percent_x, percent_y, area);
+        let area = Ui::create_rect_area(width_pct, height_rows, area);
         f.render_widget(Clear, area); //this clears out the background
         f.render_widget(widget, area);
     }
@@ -56,26 +61,5 @@ impl Ui {
             // Move one line down, from the border to the input line
             area.y + 1,
         )
-    }
-
-    pub fn create_question_modal(
-        text_first_line: &str,
-        text_second_line: &str,
-        title: &str,
-        f: &mut Frame,
-        area: Rect,
-    ) {
-        let area = Ui::create_rect_area(20, 4, area);
-
-        f.render_widget(Clear, area); //this clears out the background
-        f.render_widget(
-            Paragraph::new(Text::from(vec![
-                Line::raw(text_first_line),
-                Line::raw(text_second_line),
-            ]))
-            .alignment(Alignment::Center)
-            .block(Block::bordered().title(title)),
-            area,
-        );
     }
 }

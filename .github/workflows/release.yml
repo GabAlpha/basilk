@@ -1,0 +1,125 @@
+---
+name: Release
+
+# Tag-driven release pipeline:
+# - Pushing a `vX.Y.Z` tag builds release binaries for Linux, macOS
+#   (Intel + Apple Silicon) and Windows and publishes them to a GitHub
+#   Release with auto-generated notes.
+# - The version number is bumped manually with each code change
+#   (./scripts/bump-version.sh or by editing Cargo.toml) and committed
+#   alongside the code; the post-commit hook creates the vX.Y.Z tag.
+#   The workflow never bumps versions or commits on its own.
+# - The tag must match the version declared in Cargo.toml.
+# - workflow_dispatch: re-publish an existing tag (e.g. after a build fix).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build & publish, e.g. v0.2.6 (must match Cargo.toml)'
+        required: true
+
+permissions:
+  contents: write
+
+# One release at a time; concurrent runs queue up instead of racing.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Resolve & verify version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version from tag
+        id: meta
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      # Build from the exact release commit, not the latest master
+      - uses: actions/checkout@v5
+        with:
+          ref: v${{ steps.meta.outputs.version }}
+
+      - name: Verify tag matches Cargo.toml
+        run: |
+          CARGO_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')"
+          if [ "$CARGO_VERSION" != "${{ steps.meta.outputs.version }}" ]; then
+            echo "::error::tag v${{ steps.meta.outputs.version }} but Cargo.toml declares $CARGO_VERSION"
+            exit 1
+          fi
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bin: basilk
+            asset: basilk-x86_64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
+            bin: basilk
+            asset: basilk-aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            bin: basilk
+            asset: basilk-x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin: basilk.exe
+            asset: basilk-x86_64-pc-windows-msvc.exe
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: v${{ needs.release.outputs.version }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Stage binary with platform name
+        run: cp target/${{ matrix.target }}/release/${{ matrix.bin }} ${{ matrix.asset }}
+        shell: bash
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: List artifacts
+        run: ls -lh artifacts
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.release.outputs.version }}
+          name: v${{ needs.release.outputs.version }}
+          files: artifacts/*
+          generate_release_notes: true
