@@ -1,5 +1,5 @@
 use std::{
-    fmt, fs,
+    fs,
     io::{self, IsTerminal, Read, Write},
     process::ExitCode,
     time::{SystemTime, UNIX_EPOCH},
@@ -64,12 +64,6 @@ impl AgentError {
     fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
-    }
-}
-
-impl fmt::Display for AgentError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.message)
     }
 }
 

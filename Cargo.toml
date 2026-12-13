@@ -1,6 +1,6 @@
 [package]
 name = "basilk"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "A TUI kanban task manager with an agent-friendly CLI"
 license = "MIT OR Apache-2.0"

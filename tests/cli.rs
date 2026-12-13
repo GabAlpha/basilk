@@ -556,3 +556,316 @@ fn clap_errors_are_json_when_requested() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(error["error"]["kind"], "usage");
 }
+
+// ---------- Human-readable output coverage ----------
+
+fn run_ok(dir: &Path, args: &[&str]) -> Output {
+    let out = run(dir, args);
+    assert!(
+        out.status.success(),
+        "command {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+fn run_fail(dir: &Path, args: &[&str]) -> Output {
+    let out = run(dir, args);
+    assert!(
+        !out.status.success(),
+        "command {:?} unexpectedly succeeded: {}",
+        args,
+        String::from_utf8_lossy(&out.stdout)
+    );
+    out
+}
+
+fn text(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn human_project_and_task_views_cover_every_print_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    assert!(text(&run_ok(root, &["project", "list"])).contains("no projects"));
+    assert!(text(&run_ok(root, &["task", "list"])).contains("no tasks"));
+
+    assert!(text(&run_ok(root, &["project", "add", "Work"])).contains("created"));
+    run_ok(root, &["project", "add", "Second"]);
+    assert!(text(&run_ok(root, &["project", "list"])).contains("Work"));
+    assert!(text(&run_ok(root, &["project", "get", "Work"])).contains("no tasks"));
+
+    let note_file = root.join("task-note.txt");
+    fs::write(&note_file, "from file").unwrap();
+    run_ok(
+        root,
+        &[
+            "task",
+            "add",
+            "a",
+            "--project",
+            "Work",
+            "--priority",
+            "high",
+            "--note-file",
+            note_file.to_str().unwrap(),
+        ],
+    );
+    run_ok(
+        root,
+        &[
+            "task",
+            "add",
+            "b",
+            "--project",
+            "Work",
+            "--status",
+            "ongoing",
+        ],
+    );
+    run_ok(
+        root,
+        &["task", "add", "c", "--project", "Work", "--status", "done"],
+    );
+
+    let all = text(&run_ok(root, &["task", "list"]));
+    assert!(all.contains("PROJECT"));
+    assert!(all.contains("a"));
+    assert!(text(&run_ok(root, &["task", "list", "--status", "done"])).contains('c'));
+    assert!(text(&run_ok(root, &["task", "list", "--priority", "high"])).contains('a'));
+    assert!(text(&run_ok(root, &["task", "list", "--project", "Work"])).contains('a'));
+
+    let details = text(&run_ok(root, &["task", "get", "a", "--project", "Work"]));
+    assert!(details.contains("project:"));
+    assert!(details.contains("from file"));
+    assert!(text(&run_ok(root, &["task", "get", "c", "--project", "Work"])).contains("completed:"));
+
+    run_ok(
+        root,
+        &[
+            "task",
+            "update",
+            "a",
+            "--project",
+            "Work",
+            "--title",
+            "a2",
+            "--estimate",
+            "2",
+            "--note",
+            "new note",
+        ],
+    );
+    let details = text(&run_ok(root, &["task", "get", "a2", "--project", "Work"]));
+    assert!(details.contains("new note"));
+    assert!(details.contains("estimate:"));
+
+    run_ok(
+        root,
+        &[
+            "task",
+            "update",
+            "b",
+            "--project",
+            "Work",
+            "--status",
+            "done",
+        ],
+    );
+    run_ok(root, &["task", "delete", "c", "--project", "Work", "--yes"]);
+    run_ok(root, &["project", "rename", "Work", "Personal"]);
+    run_ok(root, &["project", "delete", "Second", "--yes"]);
+    let deleted = text(&run_ok(root, &["project", "delete", "Personal", "--yes"]));
+    assert!(deleted.contains("deleted project"));
+}
+
+#[test]
+fn human_note_views_cover_empty_and_non_empty_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    assert!(text(&run_ok(root, &["note", "list"])).contains("no notes"));
+    run_ok(root, &["note", "add", "empty"]);
+    let body_file = root.join("body.md");
+    fs::write(&body_file, "# hello\n").unwrap();
+    run_ok(
+        root,
+        &[
+            "note",
+            "add",
+            "withbody",
+            "--body-file",
+            body_file.to_str().unwrap(),
+        ],
+    );
+    run_ok(root, &["note", "add", "stdin-note", "--body-file", "-"]);
+
+    let list = text(&run_ok(root, &["note", "list"]));
+    assert!(list.contains("empty"));
+    assert!(list.contains("withbody"));
+    assert_eq!(text(&run_ok(root, &["note", "get", "empty"])), "");
+
+    // Body without a trailing newline exercises the added-newline branch.
+    run_ok(root, &["note", "update", "withbody", "--body", "new body"]);
+    assert_eq!(
+        text(&run_ok(root, &["note", "get", "withbody"])),
+        "new body\n"
+    );
+    run_ok(root, &["note", "update", "empty", "--title", "renamed"]);
+    run_ok(root, &["note", "list"]);
+    run_ok(root, &["note", "delete", "renamed", "--yes"]);
+    run_ok(root, &["note", "delete", "withbody", "--yes"]);
+    run_ok(root, &["note", "delete", "stdin-note", "--yes"]);
+    assert!(text(&run_ok(root, &["note", "list"])).contains("no notes"));
+}
+
+#[test]
+fn human_errors_cover_report_hints_and_conflicts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    run_ok(root, &["project", "add", "A"]);
+    run_ok(root, &["project", "add", "B"]);
+
+    let duplicate = run_fail(root, &["project", "add", "A"]);
+    let stderr = String::from_utf8_lossy(&duplicate.stderr);
+    assert!(stderr.contains("basilk: error:"));
+    assert!(stderr.contains("hint:"));
+
+    run_fail(root, &["project", "rename", "A", "B"]);
+    run_fail(root, &["project", "get", "missing"]);
+    run_fail(root, &["project", "delete", "missing"]);
+
+    run_ok(root, &["task", "add", "t", "--project", "A"]);
+    run_ok(root, &["task", "add", "t2", "--project", "A"]);
+    run_fail(root, &["task", "add", "t", "--project", "A"]);
+    run_fail(
+        root,
+        &["task", "update", "t2", "--project", "A", "--title", "t"],
+    );
+    run_fail(root, &["task", "update", "t", "--project", "A"]);
+    run_fail(
+        root,
+        &[
+            "task",
+            "update",
+            "t",
+            "--project",
+            "A",
+            "--status",
+            "blocked",
+        ],
+    );
+    run_fail(
+        root,
+        &[
+            "task",
+            "update",
+            "t",
+            "--project",
+            "A",
+            "--status",
+            "done",
+            "--priority",
+            "high",
+        ],
+    );
+    run_fail(root, &["task", "get", "missing"]);
+    run_fail(root, &["task", "list", "--project", "missing"]);
+    run_fail(root, &["task", "delete", "t", "--project", "A"]);
+    run_fail(root, &["task", "add", "x"]);
+    run_fail(
+        root,
+        &[
+            "task",
+            "add",
+            "bad",
+            "--project",
+            "A",
+            "--note-file",
+            "missing-note.txt",
+        ],
+    );
+    run_ok(root, &["task", "get", "t"]);
+    run_ok(root, &["task", "update", "t", "--status", "done"]);
+    run_ok(root, &["task", "delete", "t", "--yes"]);
+
+    run_ok(root, &["note", "add", "n"]);
+    run_ok(root, &["note", "add", "n2"]);
+    run_fail(root, &["note", "add", "n"]);
+    run_fail(root, &["note", "update", "n", "--title", "n2"]);
+    run_fail(root, &["note", "update", "n"]);
+    run_fail(root, &["note", "get", "missing"]);
+    run_fail(root, &["note", "update", "missing", "--body", "x"]);
+    run_fail(
+        root,
+        &["note", "add", "bad", "--body-file", "missing-body.md"],
+    );
+    run_ok(root, &["note", "delete", "n", "--yes"]);
+    run_ok(root, &["note", "delete", "n2", "--yes"]);
+
+    run_ok(root, &["project", "delete", "A", "--yes"]);
+    run_ok(root, &["project", "delete", "B", "--yes"]);
+}
+
+#[test]
+fn human_status_and_history_cover_readouts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    assert!(text(&run_ok(root, &["history"])).contains("no audit events"));
+    run_ok(root, &["project", "add", "P"]);
+    run_ok(root, &["task", "add", "t", "--project", "P"]);
+    run_ok(root, &["note", "add", "n", "--body", "body"]);
+    run_ok(
+        root,
+        &["task", "update", "t", "--project", "P", "--status", "done"],
+    );
+
+    let status = text(&run_ok(root, &["status"]));
+    assert!(status.contains("data:"));
+    assert!(status.contains("audit:"));
+    assert!(status.contains("projects:"));
+
+    let history = text(&run_ok(root, &["history"]));
+    assert!(history.contains("project=P"));
+    assert!(history.contains("task=t"));
+    assert!(history.contains("note=n"));
+    assert!(text(&run_ok(
+        root,
+        &[
+            "history",
+            "--project",
+            "P",
+            "--task",
+            "t",
+            "--action",
+            "task.update",
+            "--source",
+            "cli",
+            "--limit",
+            "1",
+        ]
+    ))
+    .contains("task.update"));
+}
+
+#[test]
+fn corrupt_data_and_missing_files_use_the_human_error_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    stdout_json(&run(root, &["status", "--json"]));
+    fs::write(root.join("basilk_data.json"), "{ not json").unwrap();
+    let out = run_fail(root, &["status"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("basilk: error:"));
+
+    // No subcommand: the TUI startup path fails before touching the
+    // terminal when the data file is corrupt.
+    let out = run_fail(root, &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("basilk:"));
+}
