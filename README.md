@@ -99,6 +99,80 @@ Run
 basilk
 ```
 
+## Agent CLI (non-TUI)
+
+Every subcommand is non-interactive and never renders the TUI, so scripts and
+agents can drive basilk while a human keeps the TUI open:
+
+```sh
+basilk status --json
+basilk project list
+basilk project add "Work"
+basilk task add "write docs" --project Work --priority high --note "draft"
+basilk task update "write docs" --project Work --status done
+basilk task list --project Work --json
+basilk note add "ideas" --body-file -
+basilk history --limit 20 --json
+```
+
+- `--json` is global and prints machine-readable JSON; errors go to stderr as
+  `{"error":{"kind":...,"message":...,"hint":...}}`.
+- Exit codes: `0` success, `1` data / not-found / conflict, `2` usage or
+  confirmation error.
+- Destructive commands (`project delete`, `task delete`, `note delete`) ask for
+  confirmation on a terminal and require `--yes` in a non-interactive session.
+  If the data file changes while an interactive prompt is waiting, the CLI
+  aborts with `data_changed` and deletes nothing; re-run the command.
+- `task add` uses the only project when `--project` is omitted; with several
+  projects it requires `--project`. `task get/update/delete` search all
+  projects when `--project` is omitted and require it only when the title is
+  ambiguous.
+- Status aliases: `UpNext`/`todo`, `OnGoing`/`in-progress`/`doing`,
+  `Done`/`completed`. Priority: `0`/`none`, `1`/`high`, `2`/`medium`,
+  `3`/`low` (the TUI's `!!!`/`!!`/`!` indicators are accepted too).
+  `--note-file -` and `--body-file -` read from stdin.
+- `basilk --help` lists every command and option.
+
+### Live collaboration with a running TUI
+
+The TUI polls its data file (roughly every 250 ms). Any write made by an agent
+CLI command is reloaded automatically, keeping the current selection by title
+and rebinding a running timer. If the data changes while a confirmation, edit or
+detail modal is open, the TUI cancels that modal, shows `↻ external change`, and
+reloads; repeat the action on the fresh state. Read-only views reload in place.
+Concurrent writes are last-writer-wins at the file level; the audit log records
+both sides so a lost update is visible and recoverable.
+
+### Audit log and recovery
+
+Every project, task and note mutation appends one JSON line to
+`basilk_audit.jsonl` in the data directory:
+
+```json
+{"ts":1760000000,"source":"cli","action":"task.update","pid":1234,
+ "project":"Work","task":"write docs",
+ "before":{"title":"write docs","status":"UpNext"},
+ "after":{"title":"write docs","status":"Done"}}
+```
+
+`source` is `tui` or `cli`; actions are
+`project.create|rename|delete`, `task.create|update|delete` and
+`note.create|update|delete`. `before`/`after` hold the complete record (the
+example above abbreviates it; a create has only `after`, a delete only
+`before`), which makes it possible to restore a deleted task, project or note
+by hand. The file is append-only and is never rewritten by basilk. Inspect it
+with:
+
+```sh
+basilk history --limit 50
+basilk history --project Work --task "write docs" --json
+basilk history --action task.update --source cli
+```
+
+`history` returns the newest `--limit` events in chronological order
+(`--limit 0` means all) and still works when the data file is corrupt, because
+it only reads the audit log.
+
 ## Keybindings
 
 Press `h` to view the keybinding list in-app.

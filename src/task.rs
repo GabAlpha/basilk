@@ -6,7 +6,7 @@ use ratatui::{
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{app::App, json::Json, util::Util};
+use crate::{app::App, audit, json::Json, util::Util};
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub struct Task {
@@ -55,6 +55,37 @@ impl Task {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs()
+    }
+
+    /// A brand-new task: Up Next, no priority, no note, no time tracked.
+    /// Shared by the TUI and the agent CLI so both create identical records.
+    pub(crate) fn new(title: &str, now: u64) -> Self {
+        Self {
+            title: title.to_string(),
+            status: TASK_STATUS_UP_NEXT.to_string(),
+            priority: TASK_PRIORITY_NONE,
+            created_at: Some(now),
+            completed_at: None,
+            note: String::new(),
+            time_spent_secs: 0,
+            estimated_hours: 0,
+        }
+    }
+
+    /// Apply a status transition, keeping the derived fields consistent:
+    /// Done implies no priority and stamps `completed_at` once; any other
+    /// status clears `completed_at`.
+    pub(crate) fn apply_status(&mut self, status: &str, now: u64) {
+        self.status = status.to_string();
+
+        if status == TASK_STATUS_DONE {
+            self.priority = TASK_PRIORITY_NONE;
+            if self.completed_at.is_none() {
+                self.completed_at = Some(now);
+            }
+        } else {
+            self.completed_at = None;
+        }
     }
 
     pub fn load_statuses_items(items: &mut Vec<ListItem>) {
@@ -213,6 +244,30 @@ impl Task {
             [app.selected_task_index.selected().unwrap()]
     }
 
+    /// Persist a task modification and append its before/after record to the
+    /// audit log before rebuilding the (sorted) item list.
+    fn persist_task_change(
+        app: &mut App,
+        items: &mut Vec<ListItem>,
+        project_index: usize,
+        task_index: usize,
+        before: &Task,
+    ) {
+        let revision = Json::write(&app.projects).unwrap();
+        app.after_write(revision);
+        let project_title = app.projects[project_index].title.clone();
+        let after = app.projects[project_index].tasks[task_index].clone();
+        audit::append_best_effort(audit::task_changed(
+            audit::SOURCE_TUI,
+            "task.update",
+            &project_title,
+            before,
+            &after,
+        ));
+
+        Task::load_items(app, items);
+    }
+
     /// Create a task in the selected project. Returns `false` (without
     /// touching any data) when the title is empty or already taken by
     /// another task in the same project: the title is the task's stable
@@ -223,23 +278,23 @@ impl Task {
             return false;
         }
 
-        let project = &mut app.projects[app.selected_project_index.selected().unwrap()];
+        let project_index = app.selected_project_index.selected().unwrap();
+        let project_title = app.projects[project_index].title.clone();
+        let project = &mut app.projects[project_index];
         if project.tasks.iter().any(|t| t.title == value) {
             return false;
         }
 
-        project.tasks.push(Task {
-            title: value.to_string(),
-            status: TASK_STATUS_UP_NEXT.to_string(),
-            priority: TASK_PRIORITY_NONE,
-            created_at: Some(Self::current_timestamp()),
-            completed_at: None,
-            note: "".to_string(),
-            time_spent_secs: 0,
-            estimated_hours: 0,
-        });
+        let task = Task::new(value, Self::current_timestamp());
+        project.tasks.push(task.clone());
 
-        Json::write(&app.projects).unwrap();
+        let revision = Json::write(&app.projects).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::task_created(
+            audit::SOURCE_TUI,
+            &project_title,
+            &task,
+        ));
         Task::load_items(app, items);
         true
     }
@@ -248,9 +303,11 @@ impl Task {
     /// data) when another task in the same project already has the new
     /// title; renaming to the current title is allowed.
     pub fn rename(app: &mut App, items: &mut Vec<ListItem>, value: &str) -> bool {
-        let project = &mut app.projects[app.selected_project_index.selected().unwrap()];
+        let project_index = app.selected_project_index.selected().unwrap();
         let task_index = app.selected_task_index.selected().unwrap();
+        let before = app.projects[project_index].tasks[task_index].clone();
 
+        let project = &mut app.projects[project_index];
         if project
             .tasks
             .iter()
@@ -262,56 +319,49 @@ impl Task {
 
         project.tasks[task_index].title = value.to_string();
 
-        Json::write(&app.projects).unwrap();
-        Task::load_items(app, items);
+        Task::persist_task_change(app, items, project_index, task_index, &before);
         true
     }
 
     pub fn update_note(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
-        app.projects[app.selected_project_index.selected().unwrap()].tasks
-            [app.selected_task_index.selected().unwrap()]
-        .note = value.to_string();
+        let project_index = app.selected_project_index.selected().unwrap();
+        let task_index = app.selected_task_index.selected().unwrap();
+        let before = app.projects[project_index].tasks[task_index].clone();
 
-        Json::write(&app.projects).unwrap();
-        Task::load_items(app, items)
+        app.projects[project_index].tasks[task_index].note = value.to_string();
+
+        Task::persist_task_change(app, items, project_index, task_index, &before);
     }
 
     pub fn update_estimate(app: &mut App, items: &mut Vec<ListItem>, hours: u64) {
-        app.projects[app.selected_project_index.selected().unwrap()].tasks
-            [app.selected_task_index.selected().unwrap()]
-        .estimated_hours = hours;
+        let project_index = app.selected_project_index.selected().unwrap();
+        let task_index = app.selected_task_index.selected().unwrap();
+        let before = app.projects[project_index].tasks[task_index].clone();
 
-        Json::write(&app.projects).unwrap();
-        Task::load_items(app, items)
+        app.projects[project_index].tasks[task_index].estimated_hours = hours;
+
+        Task::persist_task_change(app, items, project_index, task_index, &before);
     }
 
     pub fn change_status(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
-        let status = value.to_string();
-        let projects = &mut app.projects[app.selected_project_index.selected().unwrap()].tasks;
-        let task = &mut projects[app.selected_task_index.selected().unwrap()];
+        let project_index = app.selected_project_index.selected().unwrap();
+        let task_index = app.selected_task_index.selected().unwrap();
+        let before = app.projects[project_index].tasks[task_index].clone();
 
-        task.status = status.clone();
+        app.projects[project_index].tasks[task_index]
+            .apply_status(value, Self::current_timestamp());
 
-        if status == TASK_STATUS_DONE {
-            task.priority = TASK_PRIORITY_NONE;
-            if task.completed_at.is_none() {
-                task.completed_at = Some(Self::current_timestamp());
-            }
-        } else {
-            task.completed_at = None;
-        }
-
-        Json::write(&app.projects).unwrap();
-        Task::load_items(app, items)
+        Task::persist_task_change(app, items, project_index, task_index, &before);
     }
 
     pub fn change_priority(app: &mut App, items: &mut Vec<ListItem>, value: u8) {
-        app.projects[app.selected_project_index.selected().unwrap()].tasks
-            [app.selected_task_index.selected().unwrap()]
-        .priority = value;
+        let project_index = app.selected_project_index.selected().unwrap();
+        let task_index = app.selected_task_index.selected().unwrap();
+        let before = app.projects[project_index].tasks[task_index].clone();
 
-        Json::write(&app.projects).unwrap();
-        Task::load_items(app, items)
+        app.projects[project_index].tasks[task_index].priority = value;
+
+        Task::persist_task_change(app, items, project_index, task_index, &before);
     }
 
     /// Percentage of the estimate already spent, `None` when no estimate is
@@ -335,24 +385,45 @@ impl Task {
             return;
         }
 
-        let Some(project) = app.projects.get_mut(project_index) else {
-            return;
-        };
-        let Some(task) = project.tasks.iter_mut().find(|t| t.title == task_title) else {
-            return;
+        let project_title;
+        let (before, after) = {
+            let Some(project) = app.projects.get_mut(project_index) else {
+                return;
+            };
+            let Some(task) = project.tasks.iter_mut().find(|t| t.title == task_title) else {
+                return;
+            };
+
+            project_title = project.title.clone();
+            let before = task.clone();
+            task.time_spent_secs += secs;
+            (before, task.clone())
         };
 
-        task.time_spent_secs += secs;
-
-        Json::write(&app.projects).unwrap();
+        let revision = Json::write(&app.projects).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::task_changed(
+            audit::SOURCE_TUI,
+            "task.update",
+            &project_title,
+            &before,
+            &after,
+        ));
     }
 
     pub fn delete(app: &mut App, items: &mut Vec<ListItem>) {
-        app.projects[app.selected_project_index.selected().unwrap()]
-            .tasks
-            .remove(app.selected_task_index.selected().unwrap());
+        let project_index = app.selected_project_index.selected().unwrap();
+        let task_index = app.selected_task_index.selected().unwrap();
+        let project_title = app.projects[project_index].title.clone();
+        let deleted = app.projects[project_index].tasks.remove(task_index);
 
-        Json::write(&app.projects).unwrap();
+        let revision = Json::write(&app.projects).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::task_deleted(
+            audit::SOURCE_TUI,
+            &project_title,
+            &deleted,
+        ));
         Task::load_items(app, items)
     }
 }
@@ -463,6 +534,33 @@ mod tests {
         assert_eq!(task.status, TASK_STATUS_DONE);
         assert_eq!(task.priority, TASK_PRIORITY_NONE);
         assert!(task.completed_at.is_some());
+    }
+
+    #[test]
+    fn change_status_appends_a_tui_audit_event() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = app_with_tasks(vec![make_task("t", TASK_STATUS_ON_GOING, 1)]);
+        let mut items = vec![];
+        app.hide_done_tasks = false;
+        Json::write(&app.projects).unwrap();
+
+        Task::change_status(&mut app, &mut items, TASK_STATUS_DONE);
+
+        let events = crate::audit::read_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].source, crate::audit::SOURCE_TUI);
+        assert_eq!(events[0].action, "task.update");
+        assert_eq!(events[0].project.as_deref(), Some("p"));
+        assert_eq!(events[0].task.as_deref(), Some("t"));
+        assert_eq!(
+            events[0].before.as_ref().unwrap()["status"],
+            TASK_STATUS_ON_GOING
+        );
+        assert_eq!(
+            events[0].after.as_ref().unwrap()["status"],
+            TASK_STATUS_DONE
+        );
     }
 
     #[test]

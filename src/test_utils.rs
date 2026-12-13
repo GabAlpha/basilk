@@ -42,6 +42,10 @@ pub(crate) fn make_app(projects: Vec<Project>) -> App {
         selected_note_index: ListState::default().with_selected(Some(0)),
         note_scroll: 0,
         note_textarea: None,
+        last_data_revision: None,
+        external_change_notice_until: None,
+        swallow_next_key: false,
+        watch_external_changes: false,
     }
 }
 

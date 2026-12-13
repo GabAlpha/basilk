@@ -6,7 +6,7 @@ use ratatui::{
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{app::App, json::Json};
+use crate::{app::App, audit, json::Json};
 
 /// A global, project-independent note. `body` holds Markdown source that
 /// the preview view renders via `markdown::render_markdown`.
@@ -70,14 +70,17 @@ impl Note {
             return;
         }
 
-        app.notes.push(Note {
+        let note = Note {
             title: value.to_string(),
             body: String::new(),
             created_at: Some(Self::current_timestamp()),
             updated_at: None,
-        });
+        };
+        app.notes.push(note.clone());
 
-        Json::write_notes(&app.notes).unwrap();
+        let revision = Json::write_notes(&app.notes).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::note_created(audit::SOURCE_TUI, &note));
         Note::load_items(app, items)
     }
 
@@ -86,27 +89,50 @@ impl Note {
             return;
         }
 
-        let note = &mut app.notes[app.selected_note_index.selected().unwrap()];
+        let index = app.selected_note_index.selected().unwrap();
+        let before = app.notes[index].clone();
+        let note = &mut app.notes[index];
         note.title = value.to_string();
         note.updated_at = Some(Self::current_timestamp());
+        let after = note.clone();
 
-        Json::write_notes(&app.notes).unwrap();
+        let revision = Json::write_notes(&app.notes).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::note_changed(
+            audit::SOURCE_TUI,
+            "note.update",
+            &before,
+            &after,
+        ));
         Note::load_items(app, items)
     }
 
     pub fn update_body(app: &mut App, value: &str) {
-        let note = &mut app.notes[app.selected_note_index.selected().unwrap()];
+        let index = app.selected_note_index.selected().unwrap();
+        let before = app.notes[index].clone();
+        let note = &mut app.notes[index];
         note.body = value.to_string();
         note.updated_at = Some(Self::current_timestamp());
+        let after = note.clone();
 
-        Json::write_notes(&app.notes).unwrap();
+        let revision = Json::write_notes(&app.notes).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::note_changed(
+            audit::SOURCE_TUI,
+            "note.update",
+            &before,
+            &after,
+        ));
     }
 
     pub fn delete(app: &mut App, items: &mut Vec<ListItem>) {
-        app.notes
+        let deleted = app
+            .notes
             .remove(app.selected_note_index.selected().unwrap());
 
-        Json::write_notes(&app.notes).unwrap();
+        let revision = Json::write_notes(&app.notes).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::note_deleted(audit::SOURCE_TUI, &deleted));
         Note::load_items(app, items)
     }
 }
@@ -194,6 +220,25 @@ mod tests {
         assert_eq!(app.notes[0].body, "# Hello\nworld");
         assert!(app.notes[0].updated_at.is_some());
         assert_eq!(Json::read_notes()[0].body, "# Hello\nworld");
+    }
+
+    #[test]
+    fn update_body_appends_a_tui_audit_event() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = make_app(vec![]);
+        app.notes = vec![make_note("n", "old")];
+        app.selected_note_index.select(Some(0));
+
+        Note::update_body(&mut app, "new");
+
+        let events = crate::audit::read_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].source, crate::audit::SOURCE_TUI);
+        assert_eq!(events[0].action, "note.update");
+        assert_eq!(events[0].note.as_deref(), Some("n"));
+        assert_eq!(events[0].before.as_ref().unwrap()["body"], "old");
+        assert_eq!(events[0].after.as_ref().unwrap()["body"], "new");
     }
 
     #[test]

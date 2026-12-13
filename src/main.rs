@@ -2,11 +2,12 @@ use std::{
     env,
     error::Error,
     io::{self, stdout},
-    process::exit,
+    process::ExitCode,
     time::Duration,
 };
 
-use cli::{Cli, CliAction};
+use clap::Parser;
+use cli::Cli;
 use ratatui::{
     crossterm::{
         event::{self, Event, KeyEvent},
@@ -16,7 +17,9 @@ use ratatui::{
     prelude::*,
 };
 
+mod agent;
 mod app;
+mod audit;
 mod cli;
 mod json;
 mod markdown;
@@ -71,19 +74,57 @@ fn restore_terminal() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-    match Cli::parse(env::args().skip(1)) {
-        CliAction::ShowVersion => {
-            print!(env!("CARGO_PKG_VERSION"));
-            exit(0);
+fn main() -> ExitCode {
+    // Parse errors are normally human-readable clap output. When the caller
+    // asked for JSON, keep the machine-readable contract instead.
+    let json_requested = env::args().any(|arg| arg == "--json");
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            use clap::error::ErrorKind;
+
+            let is_help = matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            );
+
+            if json_requested && !is_help {
+                let error = agent::AgentError::usage("usage", error.to_string());
+                return agent::report(&error, true);
+            }
+
+            error.exit();
         }
-        CliAction::ShowHelp => {
-            print!("{}", cli::USAGE);
-            exit(0);
-        }
-        CliAction::Run => {}
+    };
+
+    if cli.version {
+        print!("{}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
     }
 
+    if let Some(command) = cli.command {
+        return match agent::run(command, cli.json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => agent::report(&error, cli.json),
+        };
+    }
+
+    if cli.json {
+        let error =
+            agent::AgentError::usage("usage", "no command given; --json requires a subcommand");
+        return agent::report(&error, true);
+    }
+
+    match run_tui() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("basilk: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_tui() -> Result<(), Box<dyn Error>> {
     // Check the version of the json file
     let were_applied_migrations = Json::check()?;
 

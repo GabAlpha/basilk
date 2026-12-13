@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     app::App,
+    audit,
     json::Json,
     task::{Task, TASK_STATUS_DONE},
 };
@@ -65,27 +66,37 @@ impl Project {
             return;
         }
 
-        app.projects.push(Project {
+        let project = Project {
             title: value.to_string(),
             tasks: vec![],
-        });
+        };
+        app.projects.push(project.clone());
 
-        Json::write(&app.projects).unwrap();
+        let revision = Json::write(&app.projects).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::project_created(audit::SOURCE_TUI, &project));
         Project::load_items(app, items)
     }
 
     pub fn rename(app: &mut App, items: &mut Vec<ListItem>, value: &str) {
-        app.projects[app.selected_project_index.selected().unwrap()].title = value.to_string();
+        let index = app.selected_project_index.selected().unwrap();
+        let old_title = app.projects[index].title.clone();
+        app.projects[index].title = value.to_string();
 
-        Json::write(&app.projects).unwrap();
+        let revision = Json::write(&app.projects).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::project_renamed(audit::SOURCE_TUI, &old_title, value));
         Project::load_items(app, items)
     }
 
     pub fn delete(app: &mut App, items: &mut Vec<ListItem>) {
-        app.projects
+        let deleted = app
+            .projects
             .remove(app.selected_project_index.selected().unwrap());
 
-        Json::write(&app.projects).unwrap();
+        let revision = Json::write(&app.projects).unwrap();
+        app.after_write(revision);
+        audit::append_best_effort(audit::project_deleted(audit::SOURCE_TUI, &deleted));
         Project::load_items(app, items)
     }
 }
@@ -108,6 +119,23 @@ mod tests {
         assert_eq!(app.projects[0].title, "todo");
         assert_eq!(items.len(), 1);
         assert_eq!(Json::read().unwrap(), app.projects);
+    }
+
+    #[test]
+    fn create_appends_a_tui_audit_event() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = make_app(vec![]);
+        let mut items = vec![];
+
+        Project::create(&mut app, &mut items, "p");
+
+        let events = crate::audit::read_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].source, crate::audit::SOURCE_TUI);
+        assert_eq!(events[0].action, "project.create");
+        assert_eq!(events[0].project.as_deref(), Some("p"));
+        assert_eq!(events[0].after.as_ref().unwrap()["title"], "p");
     }
 
     #[test]

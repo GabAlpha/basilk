@@ -1,4 +1,4 @@
-use std::{error::Error, fs, io, path::PathBuf};
+use std::{error::Error, fs, hash::DefaultHasher, hash::Hash, hash::Hasher, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{from_str, to_string};
@@ -50,6 +50,15 @@ impl Json {
         path.push(DATA_FILE_NAME);
 
         path
+    }
+
+    /// Content fingerprint of the on-disk data file. The TUI polls this in
+    /// its event loop to notice writes made by another process (the agent
+    /// CLI); hashing the bytes avoids relying on filesystem timestamp
+    /// resolution. `None` means the file does not exist or cannot be read.
+    pub(crate) fn data_revision() -> Option<u64> {
+        let bytes = fs::read(Json::get_data_path()).ok()?;
+        Some(hash_bytes(&bytes))
     }
 
     fn get_json_path(version: String) -> PathBuf {
@@ -140,13 +149,32 @@ impl Json {
         }
     }
 
+    /// Read projects and notes from the same snapshot of the file.
+    pub fn read_all() -> Result<(Vec<Project>, Vec<Note>), Box<dyn Error>> {
+        Ok(Json::read_wrapper()?
+            .map(|wrapper| (wrapper.data, wrapper.notes))
+            .unwrap_or_default())
+    }
+
+    #[cfg(test)]
     pub fn read() -> Result<Vec<Project>, Box<dyn Error>> {
-        Ok(Json::read_wrapper()?.map(|w| w.data).unwrap_or_default())
+        Ok(Json::read_all()?.0)
+    }
+
+    /// Schema version stored in the data file, if it exists and parses.
+    pub fn read_version() -> Option<String> {
+        Json::read_wrapper()
+            .ok()
+            .flatten()
+            .map(|wrapper| wrapper.version)
     }
 
     /// Write the project list, keeping the notes already on disk. Fails
     /// without writing when the on-disk data cannot be parsed.
-    pub fn write(projects: &[Project]) -> Result<(), Box<dyn Error>> {
+    /// Write the project list, returning the content revision of the bytes
+    /// that were written. TUI callers pass it to `App::after_write` so their
+    /// own write is not mistaken for an external one.
+    pub fn write(projects: &[Project]) -> Result<u64, Box<dyn Error>> {
         let path = Json::get_data_path();
         let wrapper = Json::read_wrapper()?;
         // A missing file is seeded at the latest version; an existing one
@@ -169,9 +197,10 @@ impl Json {
             .unwrap_or_default()
     }
 
-    /// Write the note list, keeping the projects already on disk. Fails
-    /// without writing when the on-disk data cannot be parsed.
-    pub fn write_notes(notes: &[Note]) -> Result<(), Box<dyn Error>> {
+    /// Write the note list, keeping the projects already on disk. Returns the
+    /// content revision of the bytes that were written. Fails without writing
+    /// when the on-disk data cannot be parsed.
+    pub fn write_notes(notes: &[Note]) -> Result<u64, Box<dyn Error>> {
         let path = Json::get_data_path();
         let wrapper = Json::read_wrapper()?;
         // A missing file is seeded at the latest version; an existing one
@@ -190,13 +219,14 @@ impl Json {
         version: &str,
         data: &[Project],
         notes: &[Note],
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<u64, Box<dyn Error>> {
         let json = to_string(&DataWrapperRef {
             version,
             data,
             notes,
         })
         .unwrap();
+        let revision = hash_bytes(json.as_bytes());
 
         // Write to a temp file in the same directory and rename it over the
         // target, so an interrupted write never leaves a truncated data file
@@ -210,8 +240,14 @@ impl Json {
             return Err(format!("failed to write {}: {e}", path.display()).into());
         }
 
-        Ok(())
+        Ok(revision)
     }
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 #[cfg(test)]
@@ -446,6 +482,46 @@ mod tests {
         let wrapper: DataWrapper =
             from_str(&fs::read_to_string(Json::get_data_path()).unwrap()).unwrap();
         assert_eq!(wrapper.version, last_version);
+    }
+
+    #[test]
+    fn data_revision_tracks_the_file_contents() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+
+        assert_eq!(Json::data_revision(), None, "missing file");
+
+        Json::check().unwrap();
+        let first = Json::data_revision();
+        assert!(first.is_some());
+
+        Json::write(&[Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("t", TASK_STATUS_DONE, TASK_PRIORITY_NONE)],
+        }])
+        .unwrap();
+        let second = Json::data_revision();
+        assert!(second.is_some());
+        assert_ne!(first, second);
+
+        fs::remove_file(Json::get_data_path()).unwrap();
+        assert_eq!(Json::data_revision(), None);
+    }
+
+    #[test]
+    fn read_version_returns_the_schema_version_or_none() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("BASILK_CONFIG_DIR", dir.path());
+
+        assert_eq!(Json::read_version(), None);
+
+        Json::check().unwrap();
+        assert_eq!(
+            Json::read_version().as_deref(),
+            JSON_VERSIONS.last().copied()
+        );
     }
 
     #[test]

@@ -1528,11 +1528,12 @@ mod handlers {
     fn timer_task_space_pauses_and_resumes() {
         let mut app = make_app(vec![]);
         app.timer = Some(TimerState::new_stopwatch(0, "t".to_string()));
+        let mut items = vec![];
 
-        app.handle_timer_task(key(KeyCode::Char(' ')));
+        app.handle_timer_task(key(KeyCode::Char(' ')), &mut items);
         assert!(!app.timer.as_ref().unwrap().is_running());
 
-        app.handle_timer_task(key(KeyCode::Char(' ')));
+        app.handle_timer_task(key(KeyCode::Char(' ')), &mut items);
         assert!(app.timer.as_ref().unwrap().is_running());
     }
 
@@ -1547,7 +1548,7 @@ mod handlers {
         app.timer = Some(paused_stopwatch(90, 0, &title));
         app.previous_view_mode = ViewMode::ViewTasks;
 
-        app.handle_timer_task(key(KeyCode::Enter));
+        app.handle_timer_task(key(KeyCode::Enter), &mut items);
 
         assert!(app.timer.is_none());
         assert_eq!(app.view_mode, ViewMode::ViewTasks);
@@ -1559,8 +1560,9 @@ mod handlers {
         let mut app = make_app(vec![]);
         app.timer = Some(paused_stopwatch(90, 0, "t"));
         app.previous_view_mode = ViewMode::ViewProjects;
+        let mut items = vec![];
 
-        app.handle_timer_task(key(KeyCode::Esc));
+        app.handle_timer_task(key(KeyCode::Esc), &mut items);
 
         assert!(app.timer.is_some());
         assert_eq!(app.view_mode, ViewMode::ViewProjects);
@@ -1568,11 +1570,15 @@ mod handlers {
 
     #[test]
     fn timer_task_finished_countdown_dismisses_on_any_key() {
-        let mut app = make_app(vec![]);
+        let mut app = make_app(vec![Project {
+            title: "p".to_string(),
+            tasks: vec![],
+        }]);
         app.timer = Some(paused_countdown(60, 60)); // finished
         app.previous_view_mode = ViewMode::ViewTasks;
+        let mut items = vec![];
 
-        let action = app.handle_timer_task(key(KeyCode::Char('x')));
+        let action = app.handle_timer_task(key(KeyCode::Char('x')), &mut items);
 
         assert_eq!(action, KeyAction::Skip);
         assert!(app.timer.is_none());
@@ -2064,8 +2070,9 @@ mod handlers {
         let mut app = make_app(vec![]);
         app.notes = vec![note("n", "old")];
         app.note_textarea = Some(TextArea::from(vec!["new body".to_string()]));
+        let mut items = vec![];
 
-        app.handle_edit_note(key(KeyCode::Esc));
+        app.handle_edit_note(key(KeyCode::Esc), &mut items);
 
         assert_eq!(app.view_mode, ViewMode::ViewNote);
         assert!(app.note_textarea.is_none());
@@ -2080,8 +2087,9 @@ mod handlers {
         let mut app = make_app(vec![]);
         app.notes = vec![note("n", "")];
         app.note_textarea = Some(TextArea::from(vec![String::new()]));
+        let mut items = vec![];
 
-        app.handle_edit_note(key(KeyCode::Esc));
+        app.handle_edit_note(key(KeyCode::Esc), &mut items);
 
         assert_eq!(app.view_mode, ViewMode::ViewNote);
         assert_eq!(app.notes[0].updated_at, None);
@@ -2091,8 +2099,9 @@ mod handlers {
     fn edit_note_esc_without_a_textarea_returns() {
         let mut app = make_app(vec![]);
         app.notes = vec![note("n", "")];
+        let mut items = vec![];
 
-        app.handle_edit_note(key(KeyCode::Esc));
+        app.handle_edit_note(key(KeyCode::Esc), &mut items);
 
         assert_eq!(app.view_mode, ViewMode::ViewNote);
     }
@@ -2103,8 +2112,9 @@ mod handlers {
         app.view_mode = ViewMode::EditNote;
         app.notes = vec![note("n", "")];
         app.note_textarea = Some(TextArea::from(vec![String::new()]));
+        let mut items = vec![];
 
-        app.handle_edit_note(key(KeyCode::Char('a')));
+        app.handle_edit_note(key(KeyCode::Char('a')), &mut items);
 
         assert_eq!(app.view_mode, ViewMode::EditNote);
         assert_eq!(
@@ -2148,8 +2158,9 @@ mod handlers {
     #[test]
     fn timer_task_space_without_a_timer_is_a_no_op() {
         let mut app = make_app(vec![]);
+        let mut items = vec![];
 
-        app.handle_timer_task(key(KeyCode::Char(' '))); // must not panic
+        app.handle_timer_task(key(KeyCode::Char(' ')), &mut items); // must not panic
 
         assert!(app.timer.is_none());
     }
@@ -2418,6 +2429,394 @@ mod handlers {
 }
 
 // ------------------------------------------------------------------------
+// External data changes (agent CLI <-> TUI collaboration)
+
+mod refresh {
+    use super::*;
+    use crate::json::Json;
+    use crate::task::{TASK_PRIORITY_NONE, TASK_STATUS_ON_GOING, TASK_STATUS_UP_NEXT};
+    use crate::test_utils::{make_task, setup_temp_config, ENV_LOCK};
+    use ratatui::{backend::TestBackend, Terminal};
+    use std::collections::VecDeque;
+    use std::io;
+
+    fn load_app(projects: Vec<Project>) -> App {
+        let mut app = make_app(projects.clone());
+        Json::write(&projects).unwrap();
+        app.last_data_revision = Json::data_revision();
+        app.watch_external_changes = true;
+        app
+    }
+
+    #[test]
+    fn external_changes_reload_the_visible_task_list() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("old", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = load_app(projects.clone());
+        app.view_mode = ViewMode::ViewTasks;
+        let mut items = vec![];
+        Task::load_items(&mut app, &mut items);
+
+        let mut updated = projects;
+        updated[0]
+            .tasks
+            .push(make_task("new", TASK_STATUS_ON_GOING, 1));
+        Json::write(&updated).unwrap();
+
+        app.poll_external_changes(&mut items);
+
+        assert!(app.projects[0].tasks.iter().any(|task| task.title == "new"));
+        assert_eq!(items.len(), 2);
+        assert!(app.external_change_notice_until.is_some());
+    }
+
+    #[test]
+    fn external_change_cancels_an_open_mutating_modal() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("old", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = load_app(projects.clone());
+        app.view_mode = ViewMode::AddTask;
+        let mut items = vec![];
+
+        let mut updated = projects;
+        updated[0]
+            .tasks
+            .push(make_task("new", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE));
+        Json::write(&updated).unwrap();
+
+        app.poll_external_changes(&mut items);
+
+        assert_eq!(app.view_mode, ViewMode::ViewTasks, "modal is cancelled");
+        assert_eq!(app.projects[0].tasks.len(), 2, "data is reloaded");
+        assert!(app.external_change_notice_until.is_some());
+    }
+
+    #[test]
+    fn in_app_writes_are_not_mistaken_for_external_changes() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("t", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = load_app(projects);
+        app.view_mode = ViewMode::ViewTaskDetails;
+        app.hide_done_tasks = false;
+        app.last_data_revision = Json::data_revision();
+        let mut items = vec![];
+        Task::load_items(&mut app, &mut items);
+
+        Task::change_status(&mut app, &mut items, crate::task::TASK_STATUS_DONE);
+
+        // The write itself advanced the revision; polling must not treat it
+        // as an external change and cancel the details modal.
+        app.poll_external_changes(&mut items);
+        assert_eq!(app.view_mode, ViewMode::ViewTaskDetails);
+        assert!(app.external_change_notice_until.is_none());
+    }
+
+    #[test]
+    fn stale_modal_confirm_is_cancelled_instead_of_overwriting() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("old", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = load_app(projects.clone());
+        app.view_mode = ViewMode::RenameTask;
+        let mut items = vec![];
+        Task::load_items(&mut app, &mut items);
+
+        // Another process renames the task while the modal is open.
+        let mut updated = projects;
+        updated[0].tasks[0].title = "agent".to_string();
+        Json::write(&updated).unwrap();
+
+        let mut input = input_with("human");
+        let action = app.handle_rename_task(key(KeyCode::Enter), &mut input, &mut items);
+
+        assert_eq!(action, KeyAction::None);
+        assert_eq!(app.view_mode, ViewMode::ViewTasks);
+        assert_eq!(app.projects[0].tasks[0].title, "agent");
+        assert_eq!(input.value(), "");
+    }
+
+    #[test]
+    fn buffered_key_is_swallowed_after_a_modal_is_cancelled() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("t", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = make_app(projects.clone());
+        Json::write(&projects).unwrap();
+        app.last_data_revision = Json::data_revision();
+        app.watch_external_changes = true;
+        app.view_mode = ViewMode::AddTask;
+
+        let mut updated = projects;
+        updated[0].tasks.push(make_task(
+            "external",
+            TASK_STATUS_UP_NEXT,
+            TASK_PRIORITY_NONE,
+        ));
+        let backend = TestBackend::new(80, 24);
+        let terminal = Terminal::new(backend).unwrap();
+        let mut source = ExternalWriteKeys {
+            projects: updated,
+            wrote: false,
+            first: None,
+            keys: VecDeque::from([Some(key(KeyCode::Enter)), Some(key(KeyCode::Char('q')))]),
+        };
+
+        app.run_with_source(terminal, false, &mut source).unwrap();
+
+        // The external write was noticed on the next loop, after the modal
+        // was drawn; the Enter already buffered for that modal is discarded.
+        assert_eq!(app.view_mode, ViewMode::ViewTasks);
+        assert!(app.projects[0]
+            .tasks
+            .iter()
+            .any(|task| task.title == "external"));
+    }
+
+    #[test]
+    fn reload_restores_selection_by_title_and_rebinds_the_timer() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let alpha = Project {
+            title: "alpha".to_string(),
+            tasks: vec![make_task("a1", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        };
+        let beta = Project {
+            title: "beta".to_string(),
+            tasks: vec![make_task("b1", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        };
+        let mut app = load_app(vec![alpha.clone(), beta.clone()]);
+        app.view_mode = ViewMode::ViewTasks;
+        app.selected_project_index.select(Some(1));
+        app.timer = Some(TimerState::new_stopwatch(0, "a1".to_string()));
+        let mut items = vec![];
+        Task::load_items(&mut app, &mut items);
+
+        // A new project is inserted before alpha, shifting every index.
+        let updated = vec![
+            Project {
+                title: "gamma".to_string(),
+                tasks: vec![],
+            },
+            alpha,
+            beta,
+        ];
+        Json::write(&updated).unwrap();
+
+        app.poll_external_changes(&mut items);
+
+        assert_eq!(Project::get_current(&app).title, "beta");
+        assert_eq!(Task::get_current(&app).title, "b1");
+        let bound = app.timer.as_ref().unwrap().bound.as_ref().unwrap();
+        assert_eq!(bound.project_index, 1);
+    }
+
+    #[test]
+    fn reload_drops_a_timer_whose_task_disappeared() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("t", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = load_app(projects);
+        app.timer = Some(TimerState::new_stopwatch(0, "t".to_string()));
+        let mut items = vec![];
+
+        Json::write(&[]).unwrap();
+        app.poll_external_changes(&mut items);
+
+        assert!(app.timer.is_none());
+    }
+
+    #[test]
+    fn deleting_the_last_project_leaves_the_task_view_safely() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("t", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = load_app(projects);
+        app.view_mode = ViewMode::ViewTasks;
+        let mut items = vec![];
+        Task::load_items(&mut app, &mut items);
+
+        Json::write(&[]).unwrap();
+        app.poll_external_changes(&mut items);
+
+        assert_eq!(app.view_mode, ViewMode::ViewProjects);
+        assert!(app.projects.is_empty());
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn deleting_the_last_project_in_board_view_is_safe() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("t", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = load_app(projects);
+        app.view_mode = ViewMode::ViewTasks;
+        app.board_view = true;
+        let mut items = vec![];
+        Task::load_items(&mut app, &mut items);
+
+        Json::write(&[]).unwrap();
+        app.poll_external_changes(&mut items);
+
+        assert_eq!(app.view_mode, ViewMode::ViewProjects);
+        assert!(app.projects.is_empty());
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn deleting_the_open_note_returns_to_the_note_list() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = make_app(vec![]);
+        app.notes = vec![note("n", "body")];
+        app.selected_note_index.select(Some(0));
+        app.view_mode = ViewMode::ViewNote;
+        app.watch_external_changes = true;
+        let mut items = vec![];
+        Json::write_notes(&[]).unwrap();
+
+        app.poll_external_changes(&mut items);
+
+        assert_eq!(app.view_mode, ViewMode::ViewNotes);
+        assert!(app.notes.is_empty());
+        assert!(app.note_textarea.is_none());
+    }
+
+    #[test]
+    fn deleting_the_open_note_while_help_is_shown_returns_to_the_note_list() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = make_app(vec![]);
+        app.notes = vec![note("n", "body")];
+        app.selected_note_index.select(Some(0));
+        app.view_mode = ViewMode::ViewNote;
+        app.previous_view_mode = ViewMode::ViewNote;
+        app.watch_external_changes = true;
+        // Help renders over the note preview; dismissing it must not return
+        // to the deleted note.
+        app.view_mode = ViewMode::ViewHelp;
+        let mut items = vec![];
+        Json::write_notes(&[]).unwrap();
+
+        app.poll_external_changes(&mut items);
+
+        assert_eq!(app.view_mode, ViewMode::ViewNotes);
+        assert_eq!(app.previous_view_mode, ViewMode::ViewNotes);
+        assert!(app.notes.is_empty());
+    }
+
+    struct ExternalWriteKeys {
+        projects: Vec<Project>,
+        wrote: bool,
+        first: Option<KeyEvent>,
+        keys: VecDeque<Option<KeyEvent>>,
+    }
+
+    impl KeySource for ExternalWriteKeys {
+        fn next_key(&mut self) -> io::Result<Option<KeyEvent>> {
+            if !self.wrote {
+                self.wrote = true;
+                Json::write(&self.projects).unwrap();
+                return Ok(self.first.take());
+            }
+
+            Ok(self.keys.pop_front().flatten())
+        }
+    }
+
+    #[test]
+    fn event_loop_reloads_after_a_timeout() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let mut app = make_app(vec![]);
+        app.last_data_revision = Json::data_revision();
+        app.watch_external_changes = true;
+
+        let backend = TestBackend::new(80, 24);
+        let terminal = Terminal::new(backend).unwrap();
+        let mut source = ExternalWriteKeys {
+            projects: vec![Project {
+                title: "external".to_string(),
+                tasks: vec![],
+            }],
+            wrote: false,
+            first: None,
+            keys: VecDeque::from([Some(key(KeyCode::Char('q')))]),
+        };
+
+        app.run_with_source(terminal, false, &mut source).unwrap();
+
+        assert_eq!(app.projects.len(), 1);
+        assert_eq!(app.projects[0].title, "external");
+    }
+
+    #[test]
+    fn external_change_cancels_modal_and_swallows_the_key() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _dir = setup_temp_config();
+        let projects = vec![Project {
+            title: "p".to_string(),
+            tasks: vec![make_task("t", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
+        }];
+        let mut app = make_app(projects.clone());
+        Json::write(&projects).unwrap();
+        app.last_data_revision = Json::data_revision();
+        app.watch_external_changes = true;
+        app.view_mode = ViewMode::AddTask;
+
+        let mut updated = projects;
+        updated[0].tasks.push(make_task(
+            "external",
+            TASK_STATUS_UP_NEXT,
+            TASK_PRIORITY_NONE,
+        ));
+        let backend = TestBackend::new(80, 24);
+        let terminal = Terminal::new(backend).unwrap();
+        let mut source = ExternalWriteKeys {
+            projects: updated,
+            wrote: false,
+            first: Some(key(KeyCode::Enter)),
+            keys: VecDeque::from([Some(key(KeyCode::Char('q')))]),
+        };
+
+        app.run_with_source(terminal, false, &mut source).unwrap();
+
+        // The external write cancelled AddTask. The Enter that was aimed at
+        // the modal must not open the status modal on the list underneath.
+        assert_eq!(app.view_mode, ViewMode::ViewTasks);
+        assert!(app.projects[0]
+            .tasks
+            .iter()
+            .any(|task| task.title == "external"));
+    }
+}
+
 // Event loop (`run_with_source`)
 // ------------------------------------------------------------------------
 mod event_loop {
@@ -2727,8 +3126,9 @@ mod timer_behaviour {
             tasks: vec![make_task("t", TASK_STATUS_UP_NEXT, TASK_PRIORITY_NONE)],
         }]);
         app.timer = Some(paused_stopwatch(90, 0, "t"));
+        let mut items = vec![];
 
-        app.settle_timer();
+        app.settle_timer(&mut items);
 
         assert!(app.timer.is_none());
         assert_eq!(app.projects[0].tasks[0].time_spent_secs, 90);
@@ -2738,10 +3138,22 @@ mod timer_behaviour {
     fn settle_timer_discards_a_countdown() {
         let mut app = make_app(vec![]);
         app.timer = Some(paused_countdown(60, 10));
+        let mut items = vec![];
 
-        app.settle_timer();
+        app.settle_timer(&mut items);
 
         assert!(app.timer.is_none());
+    }
+
+    #[test]
+    fn back_to_previous_view_falls_back_to_projects_without_projects() {
+        let mut app = make_app(vec![]);
+        app.previous_view_mode = ViewMode::ViewTasks;
+
+        app.back_to_previous_view();
+
+        assert_eq!(app.view_mode, ViewMode::ViewProjects);
+        assert_eq!(app.previous_view_mode, ViewMode::ViewProjects);
     }
 
     #[test]
@@ -2769,6 +3181,7 @@ mod timer_behaviour {
         assert!(app.hide_done_tasks);
         assert!(!app.board_view);
         assert!(app.timer.is_none());
+        assert!(app.watch_external_changes);
     }
 
     #[test]

@@ -54,6 +54,72 @@ cargo install --path .
 basilk
 ```
 
+## Agent CLI（非 TUI）
+
+所有子命令都是非交互式的，不会渲染 TUI，因此可以让人继续开着 TUI，
+同时由脚本或 agent 操作同一份数据：
+
+```sh
+basilk status --json
+basilk project list
+basilk project add "工作"
+basilk task add "写文档" --project 工作 --priority high --note "初稿"
+basilk task update "写文档" --project 工作 --status done
+basilk task list --project 工作 --json
+basilk note add "想法" --body-file -
+basilk history --limit 20 --json
+```
+
+- `--json` 是全局参数，输出机器可读 JSON；错误写到 stderr，格式为
+  `{"error":{"kind":...,"message":...,"hint":...}}`。
+- 退出码：`0` 成功，`1` 数据/未找到/冲突，`2` 参数或确认错误。
+- 删除命令（`project delete`、`task delete`、`note delete`）在终端中会询问
+  确认；非交互环境必须传 `--yes`。如果等待确认期间数据文件发生变化，CLI 会
+  以 `data_changed` 退出且不删除任何内容，重新执行命令即可。
+- `task add` 省略 `--project` 时只在项目唯一时自动使用；有多个项目时必须指定。
+  `task get/update/delete` 省略 `--project` 时会跨项目查找，只有同名任务存在歧义时
+  才需要 `--project`。
+- 状态别名：`UpNext`/`todo`、`OnGoing`/`in-progress`/`doing`、
+  `Done`/`completed`。优先级：`0`/`none`、`1`/`high`、`2`/`medium`、
+  `3`/`low`（也接受 TUI 的 `!!!`/`!!`/`!`）。`--note-file -` 和
+  `--body-file -` 从 stdin 读取。
+- `basilk --help` 可查看全部命令。
+
+### 与运行中的 TUI 实时协作
+
+TUI 会轮询数据文件（约 250ms）。agent 通过 CLI 写入后，TUI 会自动重载，
+并按标题保留当前选中项、重新绑定正在运行的计时器。若确认/编辑/详情弹窗打开时
+数据发生变化，TUI 会取消该弹窗、显示 `↻ external change` 并重载；在刷新后的
+状态上重新操作即可。只读视图会原地刷新。文件层面的并发写入遵循最后写入者
+获胜；审计日志会记录双方，便于发现和恢复丢失的更新。
+
+### 审计日志与恢复
+
+每次项目、任务或便签修改都会向数据目录下的 `basilk_audit.jsonl` 追加一行
+JSON：
+
+```json
+{"ts":1760000000,"source":"cli","action":"task.update","pid":1234,
+ "project":"工作","task":"写文档",
+ "before":{"title":"写文档","status":"UpNext"},
+ "after":{"title":"写文档","status":"Done"}}
+```
+
+`source` 为 `tui` 或 `cli`；`action` 为
+`project.create|rename|delete`、`task.create|update|delete`、
+`note.create|update|delete`。`before`/`after` 保存完整记录（上方示例有省略；
+新建只有 `after`，删除只有 `before`），因此可以据此手工恢复被删的任务、
+项目或便签。日志只追加，basilk 不会重写它。查询方式：
+
+```sh
+basilk history --limit 50
+basilk history --project 工作 --task "写文档" --json
+basilk history --action task.update --source cli
+```
+
+`history` 按时间顺序返回最新的 `--limit` 条事件（`--limit 0` 表示全部）；
+它只读取审计日志，因此数据文件损坏时仍可使用。
+
 ## 快捷键
 
 在应用内按 `h` 即可查看快捷键列表。

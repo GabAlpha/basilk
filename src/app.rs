@@ -1,4 +1,8 @@
-use std::{error::Error, io};
+use std::{
+    error::Error,
+    io,
+    time::{Duration, Instant},
+};
 
 use ratatui::{
     crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind},
@@ -18,7 +22,7 @@ use crate::{
     view::View,
 };
 
-#[derive(Default, PartialEq, Debug)]
+#[derive(Default, PartialEq, Debug, Clone, Copy)]
 pub(crate) enum ViewMode {
     #[default]
     ViewProjects,
@@ -75,6 +79,19 @@ pub(crate) struct App {
     pub(crate) note_scroll: u16,
     /// Editor state while `ViewMode::EditNote` is active.
     pub(crate) note_textarea: Option<TextArea<'static>>,
+    /// Fingerprint of the data file as of the last successful load/write.
+    /// Used to notice writes made by the agent CLI while the TUI is open.
+    pub(crate) last_data_revision: Option<u64>,
+    /// Until this instant the hint line shows that external data was
+    /// reloaded (and any open edit/confirmation modal was cancelled).
+    pub(crate) external_change_notice_until: Option<Instant>,
+    /// One buffered key was aimed at a modal that an external change just
+    /// cancelled; discard it instead of applying it to the list underneath.
+    pub(crate) swallow_next_key: bool,
+    /// Whether the event loop polls for external data changes. Disabled by
+    /// the unit-test fixture so tests do not observe another test's
+    /// process-wide `BASILK_CONFIG_DIR`.
+    pub(crate) watch_external_changes: bool,
 }
 
 /// What the event loop should do after a key press was handled.
@@ -99,6 +116,11 @@ pub(crate) trait KeySource {
 
 impl App {
     pub(crate) fn setup() -> Result<Self, Box<dyn Error>> {
+        // Capture the revision before reading so a concurrent write during
+        // startup is detected by the first poll instead of being missed.
+        let data_revision = Json::data_revision();
+        let (projects, notes) = Json::read_all()?;
+
         Ok(Self {
             selected_project_index: ListState::default().with_selected(Some(0)),
             selected_task_index: ListState::default().with_selected(Some(0)),
@@ -107,7 +129,7 @@ impl App {
             delete_confirm_index: ListState::default().with_selected(Some(0)),
             view_mode: ViewMode::default(),
             previous_view_mode: ViewMode::default(),
-            projects: Json::read()?,
+            projects,
             hide_done_tasks: true,
             timer: None,
             board_view: false,
@@ -117,10 +139,14 @@ impl App {
                 ListState::default().with_selected(Some(0)),
                 ListState::default().with_selected(Some(0)),
             ],
-            notes: Json::read_notes(),
+            notes,
             selected_note_index: ListState::default().with_selected(Some(0)),
             note_scroll: 0,
             note_textarea: None,
+            last_data_revision: data_revision,
+            external_change_notice_until: None,
+            swallow_next_key: false,
+            watch_external_changes: true,
         })
     }
 
@@ -149,28 +175,48 @@ impl App {
         }
 
         loop {
+            // Pick up writes from another process (the agent CLI) before
+            // drawing, and again right before dispatching a key so a
+            // confirmation cannot act on a stale snapshot.
+            self.poll_external_changes(&mut items);
+
             terminal.draw(|f| {
                 self.render(f, f.size(), &input, &items, &status_items, &priority_items)
             })?;
 
             if let Some(key) = source.next_key()? {
-                // Capture only the "Press" event to prevent double input on Windows
-                if key.kind == KeyEventKind::Press {
-                    match self.handle_key(
-                        key,
-                        &mut input,
-                        &mut items,
-                        &status_items,
-                        &priority_items,
-                    ) {
-                        KeyAction::Quit => {
-                            self.settle_timer();
-                            return Ok(());
-                        }
-                        KeyAction::Skip => continue,
-                        KeyAction::None => {}
-                    }
+                if self.poll_external_changes(&mut items) || self.swallow_next_key {
+                    // An external change cancelled the modal this key was
+                    // aimed at (possibly during the previous draw). Swallow
+                    // it instead of applying it to the list underneath.
+                    self.swallow_next_key = false;
+                    continue;
                 }
+
+                // Capture only the "Press" event to prevent double input on Windows
+                let action = if key.kind == KeyEventKind::Press {
+                    self.handle_key(key, &mut input, &mut items, &status_items, &priority_items)
+                } else {
+                    KeyAction::None
+                };
+
+                if action == KeyAction::Quit {
+                    self.settle_timer(&mut items);
+                    return Ok(());
+                }
+
+                // Writes update the revision in `after_write`, so a change
+                // seen here is external. This also catches a write that
+                // landed while the key was being handled.
+                self.poll_external_changes(&mut items);
+
+                if action == KeyAction::Skip {
+                    continue;
+                }
+            } else {
+                // The user had a chance to see the refreshed list; a later
+                // key is a new action, not one aimed at the cancelled modal.
+                self.swallow_next_key = false;
             }
 
             self.tick_timer();
@@ -205,7 +251,7 @@ impl App {
             ViewMode::ViewTaskDetails => self.handle_view_task_details(key, input),
             ViewMode::EditTaskNote => self.handle_edit_task_note(key, input, items),
             ViewMode::SetTaskEstimate => self.handle_set_task_estimate(key, input, items),
-            ViewMode::TimerTask => self.handle_timer_task(key),
+            ViewMode::TimerTask => self.handle_timer_task(key, items),
             ViewMode::SetCountdown => self.handle_set_countdown(key, input),
             ViewMode::ViewHelp => {
                 self.back_to_previous_view();
@@ -216,7 +262,7 @@ impl App {
             ViewMode::RenameNote => self.handle_rename_note(key, input, items),
             ViewMode::DeleteNote => self.handle_delete_note(key, items),
             ViewMode::ViewNote => self.handle_view_note(key, items),
-            ViewMode::EditNote => self.handle_edit_note(key),
+            ViewMode::EditNote => self.handle_edit_note(key, items),
             ViewMode::InfoMigration => {
                 self.change_view(ViewMode::ViewProjects);
                 KeyAction::None
@@ -312,6 +358,11 @@ impl App {
         use KeyCode::*;
         match key.code {
             Enter => {
+                if !self.begin_write(items) {
+                    input.reset();
+                    return KeyAction::None;
+                }
+
                 Project::rename(self, items, input.value());
                 input.reset();
 
@@ -341,6 +392,11 @@ impl App {
                 self.change_view(ViewMode::ViewProjects);
             }
             Enter => {
+                if !self.begin_write(items) {
+                    input.reset();
+                    return KeyAction::None;
+                }
+
                 if !input.value().is_empty() {
                     Project::create(self, items, input.value());
                     self.selected_project_index
@@ -366,6 +422,11 @@ impl App {
         }
         if key.code == KeyCode::Enter {
             if self.delete_confirm_index.selected() == Some(0) {
+                if !self.begin_write(items) {
+                    self.delete_confirm_index.select(Some(0));
+                    return KeyAction::None;
+                }
+
                 let deleted_index = self.selected_project_index.selected().unwrap();
 
                 Project::delete(self, items);
@@ -574,6 +635,11 @@ impl App {
         use KeyCode::*;
         match key.code {
             Enter => {
+                if !self.begin_write(items) {
+                    input.reset();
+                    return KeyAction::None;
+                }
+
                 let project_index = self.selected_project_index.selected().unwrap();
                 let old_title = Task::get_current(self).title.clone();
                 let new_title = input.value().to_string();
@@ -618,6 +684,10 @@ impl App {
             return KeyAction::Skip;
         }
         if key.code == KeyCode::Enter {
+            if !self.begin_write(items) {
+                return KeyAction::None;
+            }
+
             Task::change_status(
                 self,
                 items,
@@ -640,6 +710,10 @@ impl App {
             return KeyAction::Skip;
         }
         if key.code == KeyCode::Enter {
+            if !self.begin_write(items) {
+                return KeyAction::None;
+            }
+
             Task::change_priority(
                 self,
                 items,
@@ -661,6 +735,11 @@ impl App {
         use KeyCode::*;
         match key.code {
             Enter => {
+                if !self.begin_write(items) {
+                    input.reset();
+                    return KeyAction::None;
+                }
+
                 // Empty and duplicate titles are rejected: keep the input
                 // and stay in the add view so nothing is silently dropped.
                 if Task::create(self, items, input.value()) {
@@ -683,6 +762,11 @@ impl App {
         }
         if key.code == KeyCode::Enter {
             if self.delete_confirm_index.selected() == Some(0) {
+                if !self.begin_write(items) {
+                    self.delete_confirm_index.select(Some(0));
+                    return KeyAction::None;
+                }
+
                 // Drop a timer bound to the task being deleted
                 let project_index = self.selected_project_index.selected().unwrap();
                 let task_title = Task::get_current(self).title.clone();
@@ -738,6 +822,11 @@ impl App {
         use KeyCode::*;
         match key.code {
             Enter => {
+                if !self.begin_write(items) {
+                    input.reset();
+                    return KeyAction::None;
+                }
+
                 Task::update_note(self, items, input.value());
                 input.reset();
 
@@ -767,6 +856,11 @@ impl App {
                 let raw = input.value().trim().to_string();
 
                 if let Ok(hours) = raw.parse::<u64>() {
+                    if !self.begin_write(items) {
+                        input.reset();
+                        return KeyAction::None;
+                    }
+
                     Task::update_estimate(self, items, hours);
                     input.reset();
 
@@ -792,11 +886,12 @@ impl App {
         KeyAction::None
     }
 
-    fn handle_timer_task(&mut self, key: KeyEvent) -> KeyAction {
+    fn handle_timer_task(&mut self, key: KeyEvent, items: &mut Vec<ListItem>) -> KeyAction {
         if self.timer.as_ref().is_some_and(TimerState::is_finished) {
             // Finished countdown stays on screen; any key dismisses it
-            self.settle_timer();
+            self.settle_timer(items);
             self.back_to_previous_view();
+            self.refresh_task_items_after_timer(items);
             return KeyAction::Skip;
         }
 
@@ -812,8 +907,9 @@ impl App {
                 }
             }
             Enter => {
-                self.settle_timer();
+                self.settle_timer(items);
                 self.back_to_previous_view();
+                self.refresh_task_items_after_timer(items);
             }
             Esc => {
                 self.back_to_previous_view();
@@ -928,6 +1024,11 @@ impl App {
         use KeyCode::*;
         match key.code {
             Enter => {
+                if !self.begin_write(items) {
+                    input.reset();
+                    return KeyAction::None;
+                }
+
                 if !input.value().is_empty() {
                     Note::create(self, items, input.value());
                     input.reset();
@@ -959,6 +1060,11 @@ impl App {
         use KeyCode::*;
         match key.code {
             Enter => {
+                if !self.begin_write(items) {
+                    input.reset();
+                    return KeyAction::None;
+                }
+
                 Note::rename(self, items, input.value());
                 input.reset();
 
@@ -982,6 +1088,11 @@ impl App {
         }
         if key.code == KeyCode::Enter {
             if self.delete_confirm_index.selected() == Some(0) {
+                if !self.begin_write(items) {
+                    self.delete_confirm_index.select(Some(0));
+                    return KeyAction::None;
+                }
+
                 Note::delete(self, items);
             }
             self.delete_confirm_index.select(Some(0));
@@ -1048,8 +1159,15 @@ impl App {
 
     /// Full-page editor: every key except Esc goes to the textarea;
     /// Esc saves the body and returns to the rendered preview.
-    fn handle_edit_note(&mut self, key: KeyEvent) -> KeyAction {
+    fn handle_edit_note(&mut self, key: KeyEvent, items: &mut Vec<ListItem>) -> KeyAction {
         if key.code == KeyCode::Esc {
+            // A concurrent external write wins: drop the editor and show
+            // the refreshed notes instead of overwriting the other change.
+            if !self.begin_write(items) {
+                self.note_textarea = None;
+                return KeyAction::None;
+            }
+
             if let Some(textarea) = self.note_textarea.take() {
                 let body = textarea.into_lines().join("\n");
                 // Skip the write (and the `updated_at` bump) when nothing changed
@@ -1108,13 +1226,16 @@ impl App {
 
     /// The hint line, plus the running timer readout (right aligned).
     fn render_hint(&self, f: &mut Frame, hint_area: Rect) {
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                " h  help",
-                Style::default().fg(Color::Green),
-            ))),
-            hint_area,
-        );
+        let mut hint = vec![Span::styled(" h  help", Style::default().fg(Color::Green))];
+
+        if self
+            .external_change_notice_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            hint.push(Span::styled("  ↻ synced", Style::default().fg(Color::Cyan)));
+        }
+
+        f.render_widget(Paragraph::new(Line::from(hint)), hint_area);
 
         if let Some(timer) = &self.timer {
             let secs = match timer.kind {
@@ -1403,9 +1524,332 @@ impl App {
         self.view_mode = mode
     }
 
+    /// Record an in-app data write. Called by the project/task/note mutation
+    /// paths after a successful `Json::write`/`Json::write_notes`, with the
+    /// content revision those calls return. The event loop can then tell our
+    /// own write from an external one without re-reading the file.
+    pub(crate) fn after_write(&mut self, revision: u64) {
+        if self.watch_external_changes {
+            self.last_data_revision = Some(revision);
+        }
+    }
+
+    /// Notice data written by another process. An open data edit/confirmation
+    /// modal is cancelled instead of being left in a stale state: the user is
+    /// shown the external-change notice and can repeat the action on fresh
+    /// data. Read-only views (and the timer/help overlays) reload in place.
+    /// Returns `true` when a modal was cancelled, so the caller can discard
+    /// the key that was aimed at it.
+    fn poll_external_changes(&mut self, items: &mut Vec<ListItem>) -> bool {
+        if !self.watch_external_changes {
+            return false;
+        }
+
+        if Json::data_revision() == self.last_data_revision {
+            return false;
+        }
+
+        let cancelled = self.is_data_modal();
+        if cancelled {
+            let base = self.list_view_for();
+            self.note_textarea = None;
+            self.change_view(base);
+            self.swallow_next_key = true;
+        }
+
+        self.external_change_notice_until = Some(Instant::now() + Duration::from_secs(3));
+        self.reload_from_disk(items);
+
+        cancelled
+    }
+
+    /// Views that operate on a specific record and must not stay open on
+    /// stale data. A timer/help overlay or a read-only note preview is not
+    /// in this set.
+    fn is_data_modal(&self) -> bool {
+        matches!(
+            self.view_mode,
+            ViewMode::RenameProject
+                | ViewMode::AddProject
+                | ViewMode::DeleteProject
+                | ViewMode::RenameTask
+                | ViewMode::AddTask
+                | ViewMode::DeleteTask
+                | ViewMode::ChangeStatusTask
+                | ViewMode::ChangePriorityTask
+                | ViewMode::ViewTaskDetails
+                | ViewMode::EditTaskNote
+                | ViewMode::SetTaskEstimate
+                | ViewMode::AddNote
+                | ViewMode::RenameNote
+                | ViewMode::DeleteNote
+                | ViewMode::EditNote
+        )
+    }
+
+    /// The list view underneath the current screen: where a cancelled data
+    /// modal returns, and which item list `reload_from_disk` rebuilds.
+    fn list_view_for(&self) -> ViewMode {
+        match self.view_mode {
+            ViewMode::ViewTasks
+            | ViewMode::RenameTask
+            | ViewMode::AddTask
+            | ViewMode::DeleteTask
+            | ViewMode::ChangeStatusTask
+            | ViewMode::ChangePriorityTask
+            | ViewMode::ViewTaskDetails
+            | ViewMode::EditTaskNote
+            | ViewMode::SetTaskEstimate => ViewMode::ViewTasks,
+            ViewMode::ViewNotes
+            | ViewMode::ViewNote
+            | ViewMode::AddNote
+            | ViewMode::RenameNote
+            | ViewMode::DeleteNote
+            | ViewMode::EditNote => ViewMode::ViewNotes,
+            ViewMode::ViewHelp => match self.previous_view_mode {
+                ViewMode::ViewTasks => ViewMode::ViewTasks,
+                ViewMode::ViewNotes | ViewMode::ViewNote | ViewMode::EditNote => {
+                    ViewMode::ViewNotes
+                }
+                _ => ViewMode::ViewProjects,
+            },
+            ViewMode::TimerTask | ViewMode::SetCountdown => match self.previous_view_mode {
+                ViewMode::ViewTasks => ViewMode::ViewTasks,
+                _ => ViewMode::ViewProjects,
+            },
+            _ => ViewMode::ViewProjects,
+        }
+    }
+
+    fn current_project_title(&self) -> Option<String> {
+        self.projects
+            .get(self.selected_project_index.selected().unwrap_or(0))
+            .map(|project| project.title.clone())
+    }
+
+    fn current_task_title(&self) -> Option<String> {
+        let project = self
+            .projects
+            .get(self.selected_project_index.selected().unwrap_or(0))?;
+
+        project
+            .tasks
+            .get(self.selected_task_index.selected().unwrap_or(0))
+            .map(|task| task.title.clone())
+    }
+
+    fn current_note_title(&self) -> Option<String> {
+        self.notes
+            .get(self.selected_note_index.selected().unwrap_or(0))
+            .map(|note| note.title.clone())
+    }
+
+    /// Reload projects and notes from disk, keeping the selection on the
+    /// same titles where possible. Returns `false` (leaving the old data in
+    /// place) when the file cannot be parsed; the next tick retries.
+    fn reload_from_disk(&mut self, items: &mut Vec<ListItem>) -> bool {
+        let selected_project_title = self.current_project_title();
+        let selected_task_title = self.current_task_title();
+        let selected_note_title = self.current_note_title();
+        let timer_project_title = self.timer.as_ref().and_then(|timer| {
+            timer.bound.as_ref().and_then(|bound| {
+                self.projects
+                    .get(bound.project_index)
+                    .map(|project| project.title.clone())
+            })
+        });
+
+        // Capture the revision *before* reading: if another process writes
+        // while we parse, the next poll must see a different revision and
+        // reload again instead of adopting data we never loaded.
+        let revision_before = Json::data_revision();
+        let Ok((projects, notes)) = Json::read_all() else {
+            return false;
+        };
+
+        self.projects = projects;
+        self.notes = notes;
+
+        // Restore the project selection by title, falling back to the
+        // previous index clamped into range.
+        if self.projects.is_empty() {
+            self.selected_project_index.select(Some(0));
+        } else {
+            let fallback = self
+                .selected_project_index
+                .selected()
+                .unwrap_or(0)
+                .min(self.projects.len() - 1);
+            let index = selected_project_title
+                .as_deref()
+                .and_then(|title| self.projects.iter().position(|p| p.title == title))
+                .unwrap_or(fallback);
+            self.selected_project_index.select(Some(index));
+        }
+
+        // Restore the task selection by title inside the selected project.
+        if let Some(project) = self
+            .projects
+            .get(self.selected_project_index.selected().unwrap_or(0))
+        {
+            let fallback = self
+                .selected_task_index
+                .selected()
+                .unwrap_or(0)
+                .min(project.tasks.len().saturating_sub(1));
+            let index = selected_task_title
+                .as_deref()
+                .and_then(|title| project.tasks.iter().position(|t| t.title == title))
+                .unwrap_or(fallback);
+            self.selected_task_index.select(Some(index));
+        } else {
+            self.selected_task_index.select(Some(0));
+        }
+
+        // Restore the note selection by title.
+        if self.notes.is_empty() {
+            self.selected_note_index.select(Some(0));
+        } else {
+            let fallback = self
+                .selected_note_index
+                .selected()
+                .unwrap_or(0)
+                .min(self.notes.len() - 1);
+            let index = selected_note_title
+                .as_deref()
+                .and_then(|title| self.notes.iter().position(|n| n.title == title))
+                .unwrap_or(fallback);
+            self.selected_note_index.select(Some(index));
+        }
+
+        // If the note that was open disappeared, do not keep rendering a
+        // stale preview or editor for it. The same applies while help is
+        // shown over the preview: dismissing help must not return to a
+        // deleted note.
+        let open_note_view = matches!(self.view_mode, ViewMode::ViewNote | ViewMode::EditNote)
+            || (self.view_mode == ViewMode::ViewHelp
+                && matches!(
+                    self.previous_view_mode,
+                    ViewMode::ViewNote | ViewMode::EditNote
+                ));
+        let selected_note_gone = self.notes.is_empty()
+            || selected_note_title
+                .as_deref()
+                .is_some_and(|title| !self.notes.iter().any(|note| note.title == title));
+        if open_note_view && selected_note_gone {
+            self.note_textarea = None;
+            self.change_view(ViewMode::ViewNotes);
+            self.previous_view_mode = ViewMode::ViewNotes;
+        }
+
+        let target_view = self.list_view_for();
+        let target_view = if self.projects.is_empty() && target_view == ViewMode::ViewTasks {
+            self.change_view(ViewMode::ViewProjects);
+            ViewMode::ViewProjects
+        } else {
+            target_view
+        };
+
+        match target_view {
+            ViewMode::ViewTasks => Task::load_items(self, items),
+            ViewMode::ViewNotes => Note::load_items(self, items),
+            _ => Project::load_items(self, items),
+        }
+
+        // External changes may have shortened a lane; keep every remembered
+        // board row inside its lane before the next render. With no projects
+        // left there are no lanes to index.
+        if self.board_view && !self.projects.is_empty() {
+            let lane_lengths: Vec<usize> = TASK_STATUSES
+                .iter()
+                .map(|status| Task::lane_indices(self, status).len())
+                .collect();
+            for (lane, state) in self.board_lane_states.iter_mut().enumerate() {
+                let selected = state
+                    .selected()
+                    .unwrap_or(0)
+                    .min(lane_lengths[lane].saturating_sub(1));
+                state.select(Some(selected));
+            }
+        }
+
+        self.rebind_timer(timer_project_title.as_deref());
+
+        self.last_data_revision = revision_before;
+        self.external_change_notice_until = Some(Instant::now() + Duration::from_secs(3));
+
+        true
+    }
+
+    /// Keep a running timer pointed at the same project/task title after a
+    /// reload (project indexes may have shifted). Drop it when the bound
+    /// task no longer exists.
+    fn rebind_timer(&mut self, project_title: Option<&str>) {
+        let Some(bound) = self.timer.as_ref().and_then(|timer| timer.bound.as_ref()) else {
+            return;
+        };
+        let task_title = bound.task_title.clone();
+
+        let project_index = project_title.and_then(|title| {
+            self.projects
+                .iter()
+                .position(|project| project.title == title)
+        });
+        let Some(project_index) = project_index else {
+            self.timer = None;
+            return;
+        };
+
+        if !self.projects[project_index]
+            .tasks
+            .iter()
+            .any(|task| task.title == task_title)
+        {
+            self.timer = None;
+            return;
+        }
+
+        if let Some(bound) = self.timer.as_mut().and_then(|timer| timer.bound.as_mut()) {
+            bound.project_index = project_index;
+        }
+    }
+
+    /// Called before every in-app write. If the file changed after the last
+    /// poll, cancel the write, return to the base list and show the external
+    /// change instead of overwriting the other process's update. Returns
+    /// `false` when the caller must not write.
+    fn begin_write(&mut self, items: &mut Vec<ListItem>) -> bool {
+        if !self.watch_external_changes || Json::data_revision() == self.last_data_revision {
+            return true;
+        }
+
+        let base = self.list_view_for();
+        self.note_textarea = None;
+        self.change_view(base);
+        self.external_change_notice_until = Some(Instant::now() + Duration::from_secs(3));
+        self.reload_from_disk(items);
+
+        false
+    }
+
     /// Stop the active timer (if any). A stopwatch accumulates its seconds
     /// into the bound task; a pomodoro countdown is simply discarded.
-    fn settle_timer(&mut self) {
+    fn settle_timer(&mut self, items: &mut Vec<ListItem>) {
+        if self.timer.is_none() {
+            return;
+        }
+
+        if self.watch_external_changes && Json::data_revision() != self.last_data_revision {
+            self.change_view(self.list_view_for());
+            self.external_change_notice_until = Some(Instant::now() + Duration::from_secs(3));
+            if !self.reload_from_disk(items) {
+                // Never overwrite data we could not parse; dropping the
+                // timer is safer than clobbering the external change.
+                self.timer = None;
+                return;
+            }
+        }
+
         if let Some(timer) = self.timer.take() {
             if let Some(bound) = &timer.bound {
                 Task::add_time_spent(
@@ -1418,9 +1862,23 @@ impl App {
         }
     }
 
-    /// Return from a modal to whichever list view opened it.
+    /// Settling a stopwatch changes the estimate-progress suffix in the
+    /// task list; rebuild it when the timer modal returns to that list.
+    fn refresh_task_items_after_timer(&mut self, items: &mut Vec<ListItem>) {
+        if self.view_mode == ViewMode::ViewTasks && !self.projects.is_empty() {
+            Task::load_items(self, items);
+        }
+    }
+
+    /// Return from a modal to whichever list view opened it. A task view is
+    /// not valid without projects, so fall back to the project list.
     fn back_to_previous_view(&mut self) {
         let prev = std::mem::replace(&mut self.previous_view_mode, ViewMode::ViewProjects);
+        let prev = if prev == ViewMode::ViewTasks && self.projects.is_empty() {
+            ViewMode::ViewProjects
+        } else {
+            prev
+        };
         self.change_view(prev);
     }
 
